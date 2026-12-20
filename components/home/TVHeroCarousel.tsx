@@ -41,6 +41,7 @@ import { runtimeTicksToMinutes } from "@/utils/time";
 
 interface TVHeroCarouselProps {
   items: BaseItemDto[];
+  preferEpisodeImage?: boolean;
   onItemFocus?: (item: BaseItemDto) => void;
   onItemLongPress?: (item: BaseItemDto) => void;
   /** Whether the first card asks for the initial focus (Home's first mount). */
@@ -49,6 +50,7 @@ interface TVHeroCarouselProps {
 
 interface HeroCardProps {
   item: BaseItemDto;
+  preferEpisodeImage: boolean;
   isFirst: boolean;
   sizes: ScaledTVSizes;
   onFocus: (item: BaseItemDto) => void;
@@ -57,7 +59,15 @@ interface HeroCardProps {
 }
 
 const HeroCard: React.FC<HeroCardProps> = React.memo(
-  ({ item, isFirst, sizes, onFocus, onPress, onLongPress }) => {
+  ({
+    item,
+    preferEpisodeImage,
+    isFirst,
+    sizes,
+    onFocus,
+    onPress,
+    onLongPress,
+  }) => {
     const api = useAtomValue(apiAtom);
     const [focused, setFocused] = useState(false);
     const scale = useRef(new Animated.Value(1)).current;
@@ -65,10 +75,11 @@ const HeroCard: React.FC<HeroCardProps> = React.memo(
     const poster = useMemo(
       () =>
         resolveItemImageUrl(api, item, "wide", {
+          preferEpisodeImage,
           width: sizes.posters.episode,
           height: (sizes.posters.episode * 9) / 16,
         }),
-      [api, item, sizes.posters.episode],
+      [api, item, preferEpisodeImage, sizes.posters.episode],
     );
     const posterUrl = poster?.url;
     const posterSource = useMemo(
@@ -199,6 +210,7 @@ export const TVHeroCarouselSkeleton = () => {
 
 const TVHeroCarouselComponent: React.FC<TVHeroCarouselProps> = ({
   items,
+  preferEpisodeImage = false,
   onItemFocus,
   onItemLongPress,
   takesInitialFocus = true,
@@ -249,10 +261,11 @@ const TVHeroCarouselComponent: React.FC<TVHeroCarouselProps> = ({
   const backdrop = useMemo(
     () =>
       resolveItemImageUrl(api, activeItem, "backdrop", {
+        preferEpisodeImage,
         width: windowWidth,
         height: heroBoxHeight,
       }),
-    [api, activeItem, windowWidth, heroBoxHeight],
+    [api, activeItem, preferEpisodeImage, windowWidth, heroBoxHeight],
   );
   const backdropUrl = backdrop?.url ?? null;
   const backdropPlaceholder = backdrop?.ref.blurhash
@@ -456,6 +469,7 @@ const TVHeroCarouselComponent: React.FC<TVHeroCarouselProps> = ({
     ({ item, index }: { item: BaseItemDto; index: number }) => (
       <HeroCard
         item={item}
+        preferEpisodeImage={preferEpisodeImage}
         isFirst={takesInitialFocus && index === 0}
         sizes={sizes}
         onFocus={handleCardFocus}
@@ -467,6 +481,7 @@ const TVHeroCarouselComponent: React.FC<TVHeroCarouselProps> = ({
       handleCardFocus,
       handleCardPress,
       onItemLongPress,
+      preferEpisodeImage,
       sizes,
       takesInitialFocus,
     ],

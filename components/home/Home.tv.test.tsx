@@ -404,6 +404,47 @@ describe("Home.tv behaviours", () => {
     expect(screen.queryByText("home.continue_watching")).toBeNull();
   });
 
+  test("the hero switches its card and backdrop to the current episode's image", async () => {
+    withSettings({ useEpisodeImagesForNextUp: false });
+    const episodes = items("HeroEpisode", "Episode")
+      .slice(0, 2)
+      .map((episode) => ({
+        ...episode,
+        SeriesId: "hero-series",
+        SeriesName: "Hero Series",
+        SeriesThumbImageTag: "series-thumb",
+        BackdropImageTags: [],
+        ParentBackdropItemId: "hero-series",
+        ParentBackdropImageTags: ["series-backdrop"],
+      }));
+    stubServer((mock) => {
+      mock
+        .onGet(/\/UserItems\/Resume.*fields=Overview/)
+        .reply(200, { Items: episodes });
+      mock.onGet(/\/Shows\/NextUp.*fields=Overview/).reply(200, { Items: [] });
+    });
+
+    const { rerender } = await render(<Home />, { wrapper: Wrapper });
+    expect(
+      await screen.findAllByTestId(/hero-series\/Images\/Thumb/),
+    ).toHaveLength(2);
+    expect(screen.getByTestId(/hero-series\/Images\/Backdrop/)).toBeTruthy();
+
+    withSettings({ useEpisodeImagesForNextUp: true });
+    await rerender(<Home />);
+
+    const firstStill = /HeroEpisode-0\/Images\/Primary.*tag=tag-HeroEpisode-0/;
+    const secondStill = /HeroEpisode-1\/Images\/Primary.*tag=tag-HeroEpisode-1/;
+    await waitFor(() =>
+      expect(screen.queryAllByTestId(firstStill)).toHaveLength(2),
+    );
+
+    await fireEvent(screen.getByTestId(secondStill), "focus");
+    await waitFor(() =>
+      expect(screen.queryAllByTestId(secondStill)).toHaveLength(2),
+    );
+  });
+
   // The hero can turn up after the rows: empty at launch, then filled by its
   // refetch. The first row's card had taken the initial focus, and the new
   // hero asked for it again, out of the tab bar if the user had gone there.

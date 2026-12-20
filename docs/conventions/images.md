@@ -84,4 +84,6 @@ The differences are on purpose:
   track of an album shares one cache entry.
 - **Episode landscape art.** `wide` prefers the series' and parents' landscape art,
   then the episode's own Thumb or backdrop, and only then its still — series-first
-  for an episode is app policy. `preferEpisodeImage` opts back into the still.
+  for an episode is app policy. `preferEpisodeImage` puts the still first for
+  `wide` and `backdrop`. The TV home hero uses it for both the card and the
+  featured background.

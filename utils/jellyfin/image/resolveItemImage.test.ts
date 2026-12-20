@@ -487,6 +487,18 @@ describe("resolveItemImage kinds", () => {
     }
   });
 
+  test("backdrop can prefer an episode's own still and fall back through its landscape images", () => {
+    expect(typeAndOwner(episode, "backdrop", true)).toBe("item:Primary");
+    const withoutStill = { ...episode, ImageTags: { Thumb: "thumb" } };
+    expect(typeAndOwner(withoutStill, "backdrop", true)).toBe("item:Backdrop");
+    const withoutBackdrop = { ...withoutStill, BackdropImageTags: [] };
+    expect(typeAndOwner(withoutBackdrop, "backdrop", true)).toBe("item:Thumb");
+    expect(
+      typeAndOwner({ ...withoutBackdrop, ImageTags: {} }, "backdrop", true),
+    ).toBe("backdrop-owner:Backdrop");
+    expect(typeAndOwner(full, "backdrop", true)).toBe("item:Backdrop");
+  });
+
   test("logo is the item's own, then the parent's", () => {
     expect(typeAndOwner(full, "logo")).toBe("item:Logo");
     expect(typeAndOwner({ ...episode, ImageTags: {} }, "logo")).toBe(

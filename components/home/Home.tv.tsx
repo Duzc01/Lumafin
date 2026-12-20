@@ -690,6 +690,7 @@ export const Home = () => {
               {showHero && heroItems ? (
                 <TVHeroCarousel
                   items={heroItems}
+                  preferEpisodeImage={settings.useEpisodeImagesForNextUp}
                   onItemLongPress={showItemActions}
                   takesInitialFocus={heroTakesInitialFocus}
                 />
@@ -767,6 +768,7 @@ export const Home = () => {
       showLibrariesRow,
       userViews,
       onItemFocus,
+      settings.useEpisodeImagesForNextUp,
       settings.streamyStatsMovieRecommendations,
       settings.streamyStatsSeriesRecommendations,
       settings.streamyStatsPromotedWatchlists,

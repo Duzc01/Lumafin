@@ -26,7 +26,7 @@ export type ImageKind =
   | "seasonPrimary";
 
 export type ResolveItemImageOptions = {
-  /** `wide` only: prefer an episode's own still over its series' Thumb. */
+  /** For `wide` and `backdrop`, prefer an episode's own still. */
   preferEpisodeImage?: boolean;
 };
 
@@ -120,7 +120,10 @@ export const IMAGE_KINDS: Record<ImageKind, KindSteps> = {
     ],
     default: ["thumb", "seriesThumb", "backdrop", "primary"],
   },
-  backdrop: { default: ["backdrop", "parentBackdrop", "primary"] },
+  backdrop: {
+    episodeOwnImage: ["primary", "backdrop", "thumb", "parentBackdrop"],
+    default: ["backdrop", "parentBackdrop", "primary"],
+  },
   parentBackdrop: { default: ["parentBackdrop"] },
   thumb: {
     episode: ["thumb", "seriesThumb", "parentThumb"],
