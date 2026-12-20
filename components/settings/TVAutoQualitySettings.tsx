@@ -21,7 +21,9 @@ import { isAutoBitrate } from "@/utils/bitrate";
  * The Auto settings of the TV settings page, as the phone has them in its
  * playback settings: Auto plays on TV as well.
  */
-export const TVAutoQualitySettings: React.FC = () => {
+export const TVAutoQualitySettings: React.FC<{
+  supportsAdaptation: boolean;
+}> = ({ supportsAdaptation }) => {
   const { settings, updateSettings, pluginSettings } = useSettings();
   const { t, i18n } = useTranslation();
   const { showOptions } = useTVOptionModal();
@@ -97,12 +99,14 @@ export const TVAutoQualitySettings: React.FC = () => {
         }
         disabledByAdmin={pluginSettings?.autoBitrateInNetworkMin?.locked}
       />
-      <TVSettingsToggle
-        label={t("home.settings.quality.adapt")}
-        value={settings.autoBitrateAdapt}
-        onToggle={(autoBitrateAdapt) => updateSettings({ autoBitrateAdapt })}
-        disabledByAdmin={pluginSettings?.autoBitrateAdapt?.locked}
-      />
+      {supportsAdaptation && (
+        <TVSettingsToggle
+          label={t("home.settings.quality.adapt")}
+          value={settings.autoBitrateAdapt}
+          onToggle={(autoBitrateAdapt) => updateSettings({ autoBitrateAdapt })}
+          disabledByAdmin={pluginSettings?.autoBitrateAdapt?.locked}
+        />
+      )}
       <TVSettingsOptionButton
         label={t("home.settings.quality.measure_now")}
         value={lastMeasure}

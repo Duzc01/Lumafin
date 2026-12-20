@@ -95,9 +95,16 @@ beforeEach(() => {
 });
 
 describe("the Auto quality settings on TV", () => {
+  test("keeps initial quality measurement but hides in-play adaptation for the JS player", async () => {
+    await render(<TVAutoQualitySettings supportsAdaptation={false} />);
+
+    expect(screen.getByText("home.settings.quality.measure_now")).toBeTruthy();
+    expect(screen.queryByText("home.settings.quality.adapt: on")).toBeNull();
+  });
+
   test("hide Auto settings when default quality is not Auto", async () => {
     mockDefaultBitrate = { key: "Max", value: undefined };
-    await render(<TVAutoQualitySettings />);
+    await render(<TVAutoQualitySettings supportsAdaptation />);
 
     expect(screen.queryByText("home.settings.quality.share")).toBeNull();
     expect(screen.queryByText("home.settings.quality.measure_now")).toBeNull();
@@ -105,7 +112,7 @@ describe("the Auto quality settings on TV", () => {
 
   test("show the admin's lock on adapting Auto during playback", async () => {
     mockPluginSettings = { autoBitrateAdapt: { locked: true } };
-    await render(<TVAutoQualitySettings />);
+    await render(<TVAutoQualitySettings supportsAdaptation />);
 
     expect(
       screen.getByText("home.settings.quality.adapt: on (locked)"),
@@ -122,7 +129,7 @@ describe("the Auto quality settings on TV", () => {
     "say %s is locked and keep it closed, the others open",
     async (key, label) => {
       mockPluginSettings = { [key]: { locked: true } };
-      await render(<TVAutoQualitySettings />);
+      await render(<TVAutoQualitySettings supportsAdaptation />);
 
       expect(
         screen.getAllByText("home.settings.disabled_by_admin"),
@@ -138,7 +145,7 @@ describe("the Auto quality settings on TV", () => {
   );
 
   test("turn off adapting Auto during playback", async () => {
-    await render(<TVAutoQualitySettings />);
+    await render(<TVAutoQualitySettings supportsAdaptation />);
 
     fireEvent.press(screen.getByText("home.settings.quality.adapt: on"));
 
@@ -148,7 +155,7 @@ describe("the Auto quality settings on TV", () => {
   });
 
   test("show each setting with what it is set to", async () => {
-    await render(<TVAutoQualitySettings />);
+    await render(<TVAutoQualitySettings supportsAdaptation />);
 
     for (const shown of [
       "home.settings.quality.share",
@@ -165,7 +172,7 @@ describe("the Auto quality settings on TV", () => {
   });
 
   test("offer the shares, the one set marked, and save the one picked", async () => {
-    await render(<TVAutoQualitySettings />);
+    await render(<TVAutoQualitySettings supportsAdaptation />);
 
     await fireEvent.press(screen.getByText("home.settings.quality.share"));
 
@@ -182,7 +189,7 @@ describe("the Auto quality settings on TV", () => {
   });
 
   test("save how long a measure is used", async () => {
-    await render(<TVAutoQualitySettings />);
+    await render(<TVAutoQualitySettings supportsAdaptation />);
 
     await fireEvent.press(
       screen.getByText("home.settings.quality.remeasure_after"),
@@ -195,7 +202,7 @@ describe("the Auto quality settings on TV", () => {
   });
 
   test("save the floor in the server's network", async () => {
-    await render(<TVAutoQualitySettings />);
+    await render(<TVAutoQualitySettings supportsAdaptation />);
 
     await fireEvent.press(
       screen.getByText("home.settings.quality.in_network_min"),
@@ -208,7 +215,7 @@ describe("the Auto quality settings on TV", () => {
   });
 
   test("measure the server on demand", async () => {
-    await render(<TVAutoQualitySettings />);
+    await render(<TVAutoQualitySettings supportsAdaptation />);
 
     await fireEvent.press(
       screen.getByText("home.settings.quality.measure_now"),

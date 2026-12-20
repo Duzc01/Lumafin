@@ -154,6 +154,21 @@
       "categories": {
         "title": "分类"
       },
+      "tv": {
+        "categories": {
+          "account": "账户",
+          "appearance": "外观",
+          "playback": "播放",
+          "audio": "音频",
+          "subtitles": "字幕",
+          "advanced": "高级",
+          "system": "系统"
+        },
+        "about": "关于",
+        "server_home_sections_hint": "首页显示哪些栏目由服务器的自定义布局决定。",
+        "merge_rows_hint": "仅合并首页轮播之外的“继续观看”和“接下来”行。",
+        "dynamic_backdrop_hint": "首页未显示顶部轮播时，背景会随遥控器选中的卡片变化。"
+      },
       "playback_controls": {
         "title": "播放与控制",
         "advanced": "高级"

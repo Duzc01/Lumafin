@@ -9,6 +9,7 @@ import { useTVFocusAnimation } from "../hooks/useTVFocusAnimation";
 
 export interface TVSettingsToggleProps {
   label: string;
+  description?: string;
   value: boolean;
   onToggle: (value: boolean) => void;
   disabled?: boolean;
@@ -22,6 +23,7 @@ export interface TVSettingsToggleProps {
 
 export const TVSettingsToggle: React.FC<TVSettingsToggleProps> = ({
   label,
+  description,
   value,
   onToggle,
   disabled,
@@ -35,6 +37,10 @@ export const TVSettingsToggle: React.FC<TVSettingsToggleProps> = ({
 
   return (
     <Pressable
+      accessibilityRole='switch'
+      accessibilityLabel={label}
+      accessibilityHint={description}
+      accessibilityState={{ checked: value, disabled: Boolean(isDisabled) }}
       onPress={() => onToggle(!value)}
       onFocus={handleFocus}
       onBlur={handleBlur}
@@ -63,10 +69,21 @@ export const TVSettingsToggle: React.FC<TVSettingsToggleProps> = ({
           },
         ]}
       >
-        <View>
+        <View style={{ flex: 1, marginRight: scaleSize(16) }}>
           <Text style={{ fontSize: typography.body, color: "#FFFFFF" }}>
             {label}
           </Text>
+          {description && (
+            <Text
+              style={{
+                fontSize: typography.callout,
+                color: HillsTheme.textSecondary,
+                marginTop: scaleSize(4),
+              }}
+            >
+              {description}
+            </Text>
+          )}
           {disabledByAdmin && (
             <Text
               style={{

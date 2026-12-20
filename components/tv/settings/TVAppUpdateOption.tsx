@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Platform, View } from "react-native";
 import { Text } from "@/components/common/Text";
 import { useScaledTVTypography } from "@/constants/TVTypography";
-import { useAppUpdate } from "@/hooks/useAppUpdate";
+import type { AppUpdateController } from "@/hooks/useAppUpdate";
 import { normalizeUpdateProxyUrl } from "@/utils/appUpdateProxy";
 import { useSettings } from "@/utils/atoms/settings";
 import { scaleSize } from "@/utils/scaleSize";
@@ -11,9 +11,10 @@ import { TVSettingsOptionButton } from "./TVSettingsOptionButton";
 import { TVSettingsTextInput } from "./TVSettingsTextInput";
 import { TVSettingsToggle } from "./TVSettingsToggle";
 
-export const TVAppUpdateOption: React.FC<{ disabled?: boolean }> = ({
-  disabled = false,
-}) => {
+export const TVAppUpdateOption: React.FC<{
+  controller: AppUpdateController;
+  disabled?: boolean;
+}> = ({ controller, disabled = false }) => {
   const { t } = useTranslation();
   const typography = useScaledTVTypography();
   const { settings, updateSettings, pluginSettings } = useSettings();
@@ -26,7 +27,7 @@ export const TVAppUpdateOption: React.FC<{ disabled?: boolean }> = ({
     activeProxyUrl,
     check,
     install,
-  } = useAppUpdate();
+  } = controller;
 
   const proxyEnabled = settings?.updateProxyEnabled === true;
   const savedProxyUrl = settings?.updateProxyUrl ?? "";

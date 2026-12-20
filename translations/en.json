@@ -153,6 +153,21 @@
       "categories": {
         "title": "Categories"
       },
+      "tv": {
+        "categories": {
+          "account": "Account",
+          "appearance": "Appearance",
+          "playback": "Playback",
+          "audio": "Audio",
+          "subtitles": "Subtitles",
+          "advanced": "Advanced",
+          "system": "System"
+        },
+        "about": "About",
+        "server_home_sections_hint": "Your server's custom layout controls which rows appear on Home.",
+        "merge_rows_hint": "Applies to home rows when they appear outside the hero carousel.",
+        "dynamic_backdrop_hint": "Changes the background as you move between home cards when the hero carousel is hidden."
+      },
       "playback_controls": {
         "title": "Playback & controls",
         "advanced": "Advanced"

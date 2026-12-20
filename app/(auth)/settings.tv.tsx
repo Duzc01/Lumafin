@@ -12,6 +12,7 @@ import {
   Alert,
   Platform,
   ScrollView,
+  TVFocusGuideView,
   View,
   type ViewInstance,
 } from "react-native";
@@ -37,6 +38,10 @@ import {
   useTVBelowTabBarContentTop,
 } from "@/components/tv";
 import { TVAppUpdateOption } from "@/components/tv/settings/TVAppUpdateOption";
+import {
+  type TVSettingsCategory,
+  TVSettingsTabs,
+} from "@/components/tv/settings/TVSettingsTabs";
 import { TVSecretTitleTrigger } from "@/components/tv/TVSecretTitleTrigger";
 import { HillsTheme } from "@/constants/Colors";
 import { PERMISSION_ASKED_KEY } from "@/constants/Notifications";
@@ -51,6 +56,7 @@ import {
 } from "@/constants/StillWatching";
 import { useScaledTVTypography } from "@/constants/TVTypography";
 import useRouter from "@/hooks/useAppRouter";
+import { useAppUpdate } from "@/hooks/useAppUpdate";
 import { useMediaPreferences } from "@/hooks/useMediaPreferences";
 import { useSafeAreaInsets } from "@/hooks/useSafeAreaInsets";
 import { useTVOptionModal } from "@/hooks/useTVOptionModal";
@@ -143,6 +149,12 @@ export default function SettingsTV() {
   const { showUserSwitchModal } = useTVUserSwitchModal();
   const typography = useScaledTVTypography();
   const queryClient = useQueryClient();
+  // Update checks and downloads outlive the System category's rows.
+  const appUpdate = useAppUpdate();
+  const [activeCategory, setActiveCategory] =
+    useState<TVSettingsCategory>("account");
+  const hasCustomHomeSections = Boolean(settings.home?.sections);
+  const contentHorizontal = insets.left + 120;
 
   // Local state for OpenSubtitles API key (only commit on blur)
   const [openSubtitlesApiKey, setOpenSubtitlesApiKey] = useState(
@@ -512,8 +524,8 @@ export default function SettingsTV() {
 
   // Video player selection. MPV is the default; ExoPlayer is only offered
   // as an opt-in alternative on Android TV. The selector is hidden on
-  // other platforms. Apple TV instead gets an opt-in toggle for the
-  // experimental fully-native tvOS player (default off).
+  // other platforms. On supported Apple TVs the native controls are on by
+  // default and the toggle allows switching back to the JS player.
   //
   // Both read the ENGINE (getActiveVideoPlayerEngine), not the effective
   // renderer: the native toggle picks the controls layer only, and the
@@ -523,6 +535,7 @@ export default function SettingsTV() {
   const isAndroidTv = Platform.OS === "android" && Platform.isTV;
   const currentVideoPlayer = getActiveVideoPlayerEngine(settings);
   const isMpv = currentVideoPlayer !== VideoPlayer.ExoPlayer;
+  const usesNativePlayer = isNativeChromeActive(settings);
 
   // Shared style for the ExoPlayer / MPV limitation notes shown under the
   // selector when the respective player is active. All pixel values scaled
@@ -1005,23 +1018,910 @@ export default function SettingsTV() {
     },
   ];
 
+  const renderCategory = () => {
+    switch (activeCategory) {
+      case "account":
+        return (
+          <>
+            {showPrivateMode && (
+              <View style={{ marginBottom: 16 }}>
+                <Text
+                  style={{
+                    fontSize: typography.callout,
+                    color: HillsTheme.textSecondary,
+                    marginBottom: 8,
+                  }}
+                >
+                  {t("servers.private_mode_banner")}
+                </Text>
+                <TVSettingsOptionButton
+                  label={t("servers.private_mode_done")}
+                  value={t("servers.private_badge")}
+                  onPress={handleTogglePrivateMode}
+                  disabled={isAnyModalOpen}
+                />
+              </View>
+            )}
+
+            {/* Account Section */}
+            <TVSectionHeader title={t("home.settings.switch_user.account")} />
+            <TVSettingsOptionButton
+              label={t("servers.title")}
+              value={api?.basePath ? api.basePath : "-"}
+              onPress={() => router.push("/(auth)/servers")}
+              disabled={isAnyModalOpen}
+            />
+            <TVSettingsOptionButton
+              ref={switchUserRowRef}
+              label={t("home.settings.switch_user.switch_user")}
+              value={user?.Name || "-"}
+              onPress={handleSwitchUser}
+              disabled={!hasOtherAccounts || isAnyModalOpen}
+            />
+            {showPrivateMode &&
+              currentServer?.accounts.map((account) => {
+                const entryKey = buildServerSessionKey(
+                  currentServer.address,
+                  account.userId,
+                );
+                const accountPrivate = isAccountPrivate(currentServer, account);
+                const isTempRevealed =
+                  accountPrivate && temporarilyRevealedKeys.includes(entryKey);
+                const statusLabel = isTempRevealed
+                  ? t("servers.temp_public_badge")
+                  : accountPrivate
+                    ? t("servers.private_badge")
+                    : t("servers.make_private");
+                return (
+                  <TVSettingsOptionButton
+                    key={account.userId}
+                    label={account.username}
+                    value={statusLabel}
+                    onPress={() => handleManageAccountPrivacy(account)}
+                    disabled={isAnyModalOpen}
+                  />
+                );
+              })}
+
+            {syncPlayAvailable && (
+              <>
+                <TVSectionHeader title={t("syncplay.title")} />
+                <TVSettingsToggle
+                  disabledByAdmin={pluginSettings?.syncPlayIgnoreWait?.locked}
+                  label={t("syncplay.ignore_wait")}
+                  value={settings.syncPlayIgnoreWait}
+                  onToggle={(value) =>
+                    updateSettings({ syncPlayIgnoreWait: value })
+                  }
+                />
+              </>
+            )}
+
+            {/* Security Section */}
+            <TVSectionHeader title={t("home.settings.security.title")} />
+            <TVSettingsOptionButton
+              disabledByAdmin={pluginSettings?.inactivityTimeout?.locked}
+              label={t("home.settings.security.inactivity_timeout.title")}
+              value={inactivityTimeoutLabel}
+              onPress={() =>
+                showOptions({
+                  title: t("home.settings.security.inactivity_timeout.title"),
+                  options: inactivityTimeoutOptions,
+                  onSelect: (value) =>
+                    updateSettings({ inactivityTimeout: value }),
+                })
+              }
+            />
+
+            {/* User Section */}
+            <TVSectionHeader
+              title={t("home.settings.user_info.user_info_title")}
+            />
+            <TVSettingsRow
+              label={t("home.settings.user_info.user")}
+              value={user?.Name || "-"}
+              showChevron={false}
+            />
+            <TVSettingsRow
+              label={t("home.settings.user_info.server")}
+              value={api?.basePath || "-"}
+              showChevron={false}
+            />
+
+            {/* Logout Button */}
+            <View style={{ marginTop: 48, alignItems: "center" }}>
+              <TVLogoutButton onPress={logout} />
+            </View>
+          </>
+        );
+      case "appearance":
+        return (
+          <>
+            {/* Appearance Section */}
+            <TVSectionHeader title={t("home.settings.appearance.title")} />
+            <TVSettingsOptionButton
+              disabledByAdmin={pluginSettings?.tvTypographyScale?.locked}
+              label={t("home.settings.appearance.display_size")}
+              value={typographyScaleLabel}
+              onPress={() =>
+                showOptions({
+                  title: t("home.settings.appearance.display_size"),
+                  options: typographyScaleOptions,
+                  onSelect: (value) =>
+                    updateSettings({ tvTypographyScale: value }),
+                })
+              }
+            />
+            <TVSettingsOptionButton
+              disabledByAdmin={pluginSettings?.preferedLanguage?.locked}
+              label={t("home.settings.languages.app_language")}
+              value={languageLabel}
+              onPress={() =>
+                showOptions({
+                  title: t("home.settings.languages.app_language"),
+                  options: languageOptions,
+                  onSelect: (value) =>
+                    updateSettings({ preferedLanguage: value }),
+                })
+              }
+            />
+            <TVSettingsToggle
+              disabledByAdmin={
+                pluginSettings?.mergeNextUpAndContinueWatching?.locked
+              }
+              disabled={hasCustomHomeSections}
+              description={
+                hasCustomHomeSections
+                  ? t("home.settings.tv.server_home_sections_hint")
+                  : t("home.settings.tv.merge_rows_hint")
+              }
+              label={t(
+                "home.settings.appearance.merge_next_up_continue_watching",
+              )}
+              value={settings.mergeNextUpAndContinueWatching}
+              onToggle={(value) =>
+                updateSettings({ mergeNextUpAndContinueWatching: value })
+              }
+            />
+            <TVSettingsToggle
+              disabledByAdmin={pluginSettings?.showUpcomingOnHome?.locked}
+              disabled={hasCustomHomeSections}
+              description={
+                hasCustomHomeSections
+                  ? t("home.settings.tv.server_home_sections_hint")
+                  : undefined
+              }
+              label={t("home.settings.appearance.show_upcoming_on_home")}
+              value={settings.showUpcomingOnHome}
+              onToggle={(value) =>
+                updateSettings({ showUpcomingOnHome: value })
+              }
+            />
+            <TVSettingsToggle
+              disabledByAdmin={
+                pluginSettings?.useEpisodeImagesForNextUp?.locked
+              }
+              label={t("home.settings.appearance.use_episode_images_next_up")}
+              value={settings.useEpisodeImagesForNextUp}
+              onToggle={(value) =>
+                updateSettings({ useEpisodeImagesForNextUp: value })
+              }
+            />
+            <TVSettingsToggle
+              disabledByAdmin={pluginSettings?.showHomeBackdrop?.locked}
+              description={t("home.settings.tv.dynamic_backdrop_hint")}
+              label={t("home.settings.appearance.show_home_backdrop")}
+              value={settings.showHomeBackdrop}
+              onToggle={(value) => updateSettings({ showHomeBackdrop: value })}
+            />
+            <TVSettingsToggle
+              disabledByAdmin={pluginSettings?.showHeroCarousel?.locked}
+              label={t("home.settings.appearance.show_hero_carousel")}
+              value={settings.showHeroCarousel}
+              onToggle={(value) => updateSettings({ showHeroCarousel: value })}
+            />
+            <TVSettingsToggle
+              disabledByAdmin={
+                pluginSettings?.showSeriesPosterOnEpisode?.locked
+              }
+              label={t(
+                "home.settings.appearance.show_series_poster_on_episode",
+              )}
+              value={settings.showSeriesPosterOnEpisode}
+              onToggle={(value) =>
+                updateSettings({ showSeriesPosterOnEpisode: value })
+              }
+            />
+            <TVSettingsToggle
+              disabledByAdmin={pluginSettings?.tvThemeMusicEnabled?.locked}
+              label={t("home.settings.appearance.theme_music")}
+              value={settings.tvThemeMusicEnabled}
+              onToggle={(value) =>
+                updateSettings({ tvThemeMusicEnabled: value })
+              }
+            />
+          </>
+        );
+      case "playback":
+        return (
+          <>
+            {/* Video Player Section */}
+            <TVSectionHeader title={t("home.settings.video_player.title")} />
+
+            {/* Engine selector — Android TV only */}
+            {isAndroidTv && (
+              <>
+                <TVSettingsOptionButton
+                  disabledByAdmin={pluginSettings?.videoPlayer?.locked}
+                  label={t("home.settings.video_player.title")}
+                  value={videoPlayerLabel}
+                  onPress={() =>
+                    showOptions({
+                      title: t("home.settings.video_player.title"),
+                      options: videoPlayerOptions,
+                      onSelect: (value) =>
+                        updateSettings({ videoPlayer: value }),
+                    })
+                  }
+                />
+                {!isMpv && (
+                  <Text style={playerNoteStyle}>
+                    {t("home.settings.video_player.exoplayer_note")}
+                  </Text>
+                )}
+                {isMpv && (
+                  <Text style={playerNoteStyle}>
+                    {t("home.settings.video_player.mpv_note")}
+                  </Text>
+                )}
+              </>
+            )}
+
+            {/* Native tvOS player — Apple TV on tvOS 26+, default on */}
+            {isNativePlayerSupportedTV && (
+              <>
+                <TVSettingsToggle
+                  disabledByAdmin={pluginSettings?.nativeVideoPlayerTV?.locked}
+                  label={t("home.settings.video_player.native_tv")}
+                  value={settings.nativeVideoPlayerTV}
+                  onToggle={(value) =>
+                    updateSettings({ nativeVideoPlayerTV: value })
+                  }
+                />
+                <Text style={playerNoteStyle}>
+                  {t("home.settings.video_player.native_tv_note")}
+                </Text>
+              </>
+            )}
+
+            {/* Native Android TV player opt-in — Android TV, default off */}
+            {isAndroidTv && (
+              <>
+                <TVSettingsToggle
+                  disabledByAdmin={
+                    pluginSettings?.nativeVideoPlayerAndroidTV?.locked
+                  }
+                  label={t("home.settings.video_player.native_tv")}
+                  value={settings.nativeVideoPlayerAndroidTV === true}
+                  onToggle={(value) =>
+                    updateSettings({ nativeVideoPlayerAndroidTV: value })
+                  }
+                />
+                <Text style={playerNoteStyle}>
+                  {t("home.settings.video_player.native_android_tv_note")}
+                </Text>
+              </>
+            )}
+
+            <TVSettingsOptionButton
+              disabledByAdmin={pluginSettings?.defaultBitrate?.locked}
+              label={t("home.settings.other.default_quality")}
+              value={
+                settings.defaultBitrate
+                  ? bitrateLabel(t, settings.defaultBitrate)
+                  : ""
+              }
+              onPress={() =>
+                showOptions({
+                  title: t("home.settings.other.default_quality"),
+                  options: bitrateOptions(t, settings.defaultBitrate),
+                  onSelect: (value) =>
+                    updateSettings({ defaultBitrate: value }),
+                })
+              }
+            />
+
+            <TVAutoQualitySettings supportsAdaptation={usesNativePlayer} />
+
+            {/* Refresh-rate matching — native Android TV player only (the JS
+              route reads no contentFrameRate), default off: the display mode
+              switch is non-seamless on most panels, a brief black flash on
+              frame-rate changes. */}
+            {isAndroidTv && usesNativePlayer && (
+              <>
+                <TVSettingsToggle
+                  disabledByAdmin={pluginSettings?.matchRefreshRate?.locked}
+                  label={t("home.settings.video_player.match_refresh_rate")}
+                  value={settings.matchRefreshRate === true}
+                  onToggle={(value) =>
+                    updateSettings({ matchRefreshRate: value })
+                  }
+                />
+                <Text style={playerNoteStyle}>
+                  {t("home.settings.video_player.match_refresh_rate_note")}
+                </Text>
+              </>
+            )}
+
+            <TVSettingsToggle
+              disabledByAdmin={pluginSettings?.showResumeDialog?.locked}
+              label={t("home.settings.other.resume_dialog")}
+              value={settings.showResumeDialog}
+              onToggle={(value) => updateSettings({ showResumeDialog: value })}
+            />
+
+            <TVSettingsToggle
+              disabledByAdmin={
+                pluginSettings?.confirmBeforeStoppingPlayback?.locked
+              }
+              label={t("home.settings.other.confirm_before_stopping_playback")}
+              value={settings.confirmBeforeStoppingPlayback}
+              onToggle={(value) =>
+                updateSettings({ confirmBeforeStoppingPlayback: value })
+              }
+            />
+
+            {/* Only the native TV players ask "Still watching?", and only
+              instead of an autoplay */}
+            {usesNativePlayer && settings.autoPlayNextEpisode && (
+              <TVSettingsOptionButton
+                disabledByAdmin={pluginSettings?.stillWatchingPreset?.locked}
+                label={t("home.settings.other.still_watching")}
+                value={stillWatchingPresetLabel(
+                  t,
+                  settings.stillWatchingPreset,
+                )}
+                onPress={() =>
+                  showOptions({
+                    title: t("home.settings.other.still_watching"),
+                    options: stillWatchingOptions,
+                    onSelect: (value) =>
+                      updateSettings({ stillWatchingPreset: value }),
+                  })
+                }
+              />
+            )}
+          </>
+        );
+      case "audio":
+        return (
+          <>
+            {/* Audio Section */}
+            <TVSectionHeader title={t("home.settings.audio.audio_title")} />
+            <TVSettingsOptionButton
+              label={t("home.settings.audio.audio_language")}
+              value={audioLanguageLabel}
+              disabledByAdmin={pluginSettings?.defaultAudioLanguage?.locked}
+              disabled={!isReady}
+              onPress={() =>
+                showOptions({
+                  title: t("home.settings.audio.language"),
+                  options: audioLanguageOptions,
+                  onSelect: (value) =>
+                    updateMediaSettings({ defaultAudioLanguage: value }),
+                })
+              }
+            />
+            <TVSettingsToggle
+              label={t("home.settings.audio.play_default_audio_track")}
+              value={settings.playDefaultAudioTrack}
+              disabledByAdmin={pluginSettings?.playDefaultAudioTrack?.locked}
+              onToggle={(value) =>
+                updateMediaSettings({ playDefaultAudioTrack: value })
+              }
+            />
+            <TVSettingsToggle
+              label={t("home.settings.audio.set_audio_track")}
+              value={settings.rememberAudioSelections}
+              disabledByAdmin={pluginSettings?.rememberAudioSelections?.locked}
+              onToggle={(value) =>
+                updateMediaSettings({ rememberAudioSelections: value })
+              }
+            />
+            <TVSettingsOptionButton
+              label={t("home.settings.audio.transcode_mode.title")}
+              value={audioTranscodeLabel}
+              disabledByAdmin={pluginSettings?.audioTranscodeMode?.locked}
+              onPress={() =>
+                showOptions({
+                  title: t("home.settings.audio.transcode_mode.title"),
+                  options: audioTranscodeModeOptions,
+                  onSelect: (value) =>
+                    updateSettings({ audioTranscodeMode: value }),
+                })
+              }
+            />
+          </>
+        );
+      case "subtitles":
+        return (
+          <>
+            {/* Subtitles Section */}
+            <TVSectionHeader
+              title={t("home.settings.subtitles.subtitle_title")}
+            />
+            <TVSettingsOptionButton
+              label={t("home.settings.subtitles.subtitle_language")}
+              value={subtitleLanguageLabel}
+              disabledByAdmin={pluginSettings?.defaultSubtitleLanguage?.locked}
+              onPress={() =>
+                showOptions({
+                  title: t("home.settings.subtitles.language"),
+                  options: subtitleLanguageOptions,
+                  onSelect: (value) =>
+                    updateMediaSettings({ defaultSubtitleLanguage: value }),
+                })
+              }
+            />
+            <TVSettingsOptionButton
+              label={t("home.settings.subtitles.subtitle_mode")}
+              value={subtitleModeLabel}
+              disabledByAdmin={pluginSettings?.subtitleMode?.locked}
+              onPress={() =>
+                showOptions({
+                  title: t("home.settings.subtitles.subtitle_mode"),
+                  options: subtitleModeOptions,
+                  onSelect: (value) =>
+                    updateMediaSettings({ subtitleMode: value }),
+                })
+              }
+            />
+            <TVSettingsToggle
+              label={t("home.settings.subtitles.set_subtitle_track")}
+              value={settings.rememberSubtitleSelections}
+              disabledByAdmin={
+                pluginSettings?.rememberSubtitleSelections?.locked
+              }
+              onToggle={(value) =>
+                updateMediaSettings({ rememberSubtitleSelections: value })
+              }
+            />
+
+            {/* Subtitle Appearance Section */}
+            <TVSectionHeader
+              title={t("home.settings.subtitles.subtitle_appearance_title")}
+            />
+            <TVSettingsOptionButton
+              label={t("home.settings.subtitles.subtitle_font")}
+              value={subtitleFontLabel}
+              disabledByAdmin={pluginSettings?.subtitleFont?.locked}
+              onPress={() =>
+                showOptions({
+                  title: t("home.settings.subtitles.subtitle_font"),
+                  options: fontOptions,
+                  onSelect: (value) => updateSettings({ subtitleFont: value }),
+                })
+              }
+            />
+            <TVSettingsOptionButton
+              label={t("home.settings.subtitles.subtitle_color")}
+              value={subtitleColorLabel}
+              disabledByAdmin={pluginSettings?.subtitleColor?.locked}
+              onPress={() =>
+                showOptions({
+                  title: t("home.settings.subtitles.subtitle_color"),
+                  options: subtitleColorOptions,
+                  onSelect: (value) => updateSettings({ subtitleColor: value }),
+                })
+              }
+            />
+            <TVSettingsToggle
+              label={t("home.settings.subtitles.subtitles_on_mute")}
+              value={settings.subtitlesOnMute}
+              disabledByAdmin={pluginSettings?.subtitlesOnMute?.locked}
+              onToggle={(value) => updateSettings({ subtitlesOnMute: value })}
+            />
+            {settings.subtitlesOnMute && (
+              <TVSettingsToggle
+                label={t(
+                  "home.settings.subtitles.subtitles_on_mute_allow_restart",
+                )}
+                value={settings.subtitlesOnMuteAllowRestart}
+                disabledByAdmin={
+                  pluginSettings?.subtitlesOnMuteAllowRestart?.locked
+                }
+                onToggle={(value) =>
+                  updateSettings({ subtitlesOnMuteAllowRestart: value })
+                }
+              />
+            )}
+            <TVSettingsStepper
+              label={t("home.settings.subtitles.subtitle_size")}
+              value={settings.subtitleSize}
+              disabledByAdmin={pluginSettings?.subtitleSize?.locked}
+              onDecrease={() => {
+                const newValue = Math.max(0.1, settings.subtitleSize - 0.1);
+                updateSettings({
+                  subtitleSize: Math.round(newValue * 10) / 10,
+                });
+              }}
+              onIncrease={() => {
+                const newValue = Math.min(3.0, settings.subtitleSize + 0.1);
+                updateSettings({
+                  subtitleSize: Math.round(newValue * 10) / 10,
+                });
+              }}
+              formatValue={(v) => `${v.toFixed(1)}x`}
+            />
+            <TVSettingsStepper
+              label={t("home.settings.subtitles.subtitle_margin_y")}
+              value={
+                settings.subtitleMarginY ?? defaultValues.subtitleMarginY ?? 0
+              }
+              disabledByAdmin={pluginSettings?.subtitleMarginY?.locked}
+              onDecrease={() => {
+                const newValue = Math.max(
+                  -100,
+                  (settings.subtitleMarginY ??
+                    defaultValues.subtitleMarginY ??
+                    0) - 5,
+                );
+                updateSettings({ subtitleMarginY: newValue });
+              }}
+              onIncrease={() => {
+                const newValue = Math.min(
+                  100,
+                  (settings.subtitleMarginY ??
+                    defaultValues.subtitleMarginY ??
+                    0) + 5,
+                );
+                updateSettings({ subtitleMarginY: newValue });
+              }}
+            />
+            {isMpv && (
+              <TVSettingsOptionButton
+                label={t("home.settings.subtitles.subtitle_align_x")}
+                value={alignXLabel}
+                disabledByAdmin={pluginSettings?.subtitleAlignX?.locked}
+                // ExoPlayer follows authored cue alignment; hide on ExoPlayer.
+                onPress={() =>
+                  showOptions({
+                    title: t("home.settings.subtitles.subtitle_align_x"),
+                    options: alignXOptions,
+                    onSelect: (value) =>
+                      updateSettings({
+                        subtitleAlignX: value as "left" | "center" | "right",
+                      }),
+                  })
+                }
+              />
+            )}
+            <TVSettingsOptionButton
+              label={t("home.settings.subtitles.subtitle_align_y")}
+              value={alignYLabel}
+              disabledByAdmin={pluginSettings?.subtitleAlignY?.locked}
+              onPress={() =>
+                showOptions({
+                  title: t("home.settings.subtitles.subtitle_align_y"),
+                  options: alignYOptions,
+                  onSelect: (value) =>
+                    updateSettings({
+                      subtitleAlignY: value as "top" | "center" | "bottom",
+                    }),
+                })
+              }
+            />
+            <TVSettingsToggle
+              label={t("home.settings.subtitles.subtitle_background")}
+              value={settings.subtitleBackground}
+              disabledByAdmin={pluginSettings?.subtitleBackground?.locked}
+              onToggle={(value) =>
+                updateSettings({ subtitleBackground: value })
+              }
+            />
+            {settings.subtitleBackground && (
+              <TVSettingsStepper
+                label={t("home.settings.subtitles.subtitle_background_opacity")}
+                value={settings.subtitleBackgroundOpacity ?? 60}
+                disabledByAdmin={
+                  pluginSettings?.subtitleBackgroundOpacity?.locked
+                }
+                onDecrease={() => {
+                  const newValue = Math.max(
+                    0,
+                    (settings.subtitleBackgroundOpacity ?? 60) - 5,
+                  );
+                  updateSettings({ subtitleBackgroundOpacity: newValue });
+                }}
+                onIncrease={() => {
+                  const newValue = Math.min(
+                    100,
+                    (settings.subtitleBackgroundOpacity ?? 60) + 5,
+                  );
+                  updateSettings({ subtitleBackgroundOpacity: newValue });
+                }}
+                formatValue={(v) => `${v}%`}
+              />
+            )}
+            {settings.subtitleBackground && isMpv && (
+              <TVSettingsStepper
+                label={t("home.settings.subtitles.subtitle_background_padding")}
+                value={settings.subtitleBackgroundPadding ?? 8}
+                disabledByAdmin={
+                  pluginSettings?.subtitleBackgroundPadding?.locked
+                }
+                onDecrease={() => {
+                  const newValue = Math.max(
+                    0,
+                    (settings.subtitleBackgroundPadding ?? 8) - 1,
+                  );
+                  updateSettings({ subtitleBackgroundPadding: newValue });
+                }}
+                onIncrease={() => {
+                  const newValue = Math.min(
+                    30,
+                    (settings.subtitleBackgroundPadding ?? 8) + 1,
+                  );
+                  updateSettings({ subtitleBackgroundPadding: newValue });
+                }}
+              />
+            )}
+
+            {/* OpenSubtitles Section */}
+            <TVSectionHeader
+              title={t("home.settings.subtitles.opensubtitles_title")}
+            />
+            <TVSettingsToggle
+              disabledByAdmin={pluginSettings?.openSubtitlesEnabled?.locked}
+              label={t("home.settings.plugins.opensubtitles_enabled")}
+              description={t(
+                "home.settings.plugins.opensubtitles_enabled_hint",
+              )}
+              value={settings.openSubtitlesEnabled}
+              onToggle={(value) =>
+                updateSettings({ openSubtitlesEnabled: value })
+              }
+            />
+            <Text
+              style={{
+                color: "#9CA3AF",
+                fontSize: typography.callout - 2,
+                marginBottom: 16,
+                marginLeft: 8,
+              }}
+            >
+              {t("home.settings.subtitles.opensubtitles_hint")}
+            </Text>
+            <TVSettingsTextInput
+              disabledByAdmin={pluginSettings?.openSubtitlesApiKey?.locked}
+              label={t("home.settings.subtitles.opensubtitles_api_key")}
+              value={openSubtitlesApiKey}
+              placeholder={t(
+                "home.settings.subtitles.opensubtitles_api_key_placeholder",
+              )}
+              onChangeText={setOpenSubtitlesApiKey}
+              onBlur={() => updateSettings({ openSubtitlesApiKey })}
+              secureTextEntry
+            />
+            <Text
+              style={{
+                color: "#6B7280",
+                fontSize: typography.callout - 4,
+                marginTop: 8,
+                marginLeft: 8,
+              }}
+            >
+              {t("home.settings.subtitles.opensubtitles_get_key")}
+            </Text>
+          </>
+        );
+      case "advanced":
+        return (
+          <>
+            {/* Buffer + video output sections — MPV only. The buffer knobs
+              steer mpv's demuxer cache and vo gpu-next/gpu is a libmpv
+              concept; ExoPlayer derives its LoadControl internally, so with
+              it selected these settings would be dead, and a stale value
+              could imply it still steers playback. */}
+            {isMpv && (
+              <>
+                <TVSectionHeader title={t("home.settings.buffer.title")} />
+                <TVSettingsOptionButton
+                  disabledByAdmin={pluginSettings?.mpvCacheEnabled?.locked}
+                  label={t("home.settings.buffer.cache_mode")}
+                  value={cacheModeLabel}
+                  onPress={() =>
+                    showOptions({
+                      title: t("home.settings.buffer.cache_mode"),
+                      options: cacheModeOptions,
+                      onSelect: (value) =>
+                        updateSettings({ mpvCacheEnabled: value }),
+                    })
+                  }
+                />
+
+                {shouldShowMpvVoDriverSetting(isMpv) && (
+                  <>
+                    <TVSectionHeader
+                      title={t("home.settings.vo_driver.title")}
+                    />
+                    <TVSettingsOptionButton
+                      disabledByAdmin={pluginSettings?.mpvVoDriver?.locked}
+                      label={t("home.settings.vo_driver.vo_mode")}
+                      value={voDriverLabel}
+                      onPress={() =>
+                        showOptions({
+                          title: t("home.settings.vo_driver.vo_mode"),
+                          options: voDriverOptions,
+                          onSelect: (value) =>
+                            updateSettings({ mpvVoDriver: value }),
+                        })
+                      }
+                    />
+                  </>
+                )}
+
+                <TVSettingsStepper
+                  disabledByAdmin={pluginSettings?.mpvCacheSeconds?.locked}
+                  label={t("home.settings.buffer.buffer_duration")}
+                  value={settings.mpvCacheSeconds ?? 10}
+                  onDecrease={() => {
+                    const newValue = Math.max(
+                      5,
+                      (settings.mpvCacheSeconds ?? 10) - 5,
+                    );
+                    updateSettings({ mpvCacheSeconds: newValue });
+                  }}
+                  onIncrease={() => {
+                    const newValue = Math.min(
+                      120,
+                      (settings.mpvCacheSeconds ?? 10) + 5,
+                    );
+                    updateSettings({ mpvCacheSeconds: newValue });
+                  }}
+                  formatValue={(v) =>
+                    `${v}${t("home.settings.media_controls.seconds_unit")}`
+                  }
+                />
+                <TVSettingsStepper
+                  disabledByAdmin={pluginSettings?.mpvDemuxerMaxBytes?.locked}
+                  label={t("home.settings.buffer.max_cache_size")}
+                  value={settings.mpvDemuxerMaxBytes ?? 150}
+                  onDecrease={() => {
+                    const newValue = Math.max(
+                      50,
+                      (settings.mpvDemuxerMaxBytes ?? 150) - 25,
+                    );
+                    updateSettings({ mpvDemuxerMaxBytes: newValue });
+                  }}
+                  onIncrease={() => {
+                    const newValue = Math.min(
+                      500,
+                      (settings.mpvDemuxerMaxBytes ?? 150) + 25,
+                    );
+                    updateSettings({ mpvDemuxerMaxBytes: newValue });
+                  }}
+                  formatValue={(v) => `${v} MB`}
+                />
+                <TVSettingsStepper
+                  disabledByAdmin={
+                    pluginSettings?.mpvDemuxerMaxBackBytes?.locked
+                  }
+                  label={t("home.settings.buffer.max_backward_cache")}
+                  value={settings.mpvDemuxerMaxBackBytes ?? 50}
+                  onDecrease={() => {
+                    const newValue = Math.max(
+                      25,
+                      (settings.mpvDemuxerMaxBackBytes ?? 50) - 25,
+                    );
+                    updateSettings({ mpvDemuxerMaxBackBytes: newValue });
+                  }}
+                  onIncrease={() => {
+                    const newValue = Math.min(
+                      200,
+                      (settings.mpvDemuxerMaxBackBytes ?? 50) + 25,
+                    );
+                    updateSettings({ mpvDemuxerMaxBackBytes: newValue });
+                  }}
+                  formatValue={(v) => `${v} MB`}
+                />
+              </>
+            )}
+
+            {/* Segment Skip Section */}
+            <TVSectionHeader
+              title={t("home.settings.other.segment_skip_settings")}
+            />
+            {SEGMENT_SKIP_ROWS.map((row, _index) => {
+              const current = (settings[row.key] ?? "ask") as SegmentSkipMode;
+              const rowLabel = t(`home.settings.other.${row.labelKey}`);
+              const lockedByAdmin = pluginSettings?.[row.key]?.locked ?? false;
+              return (
+                <TVSettingsOptionButton
+                  key={row.key}
+                  label={rowLabel}
+                  value={segmentSkipModeLabel(current)}
+                  disabledByAdmin={lockedByAdmin}
+                  onPress={() => {
+                    if (lockedByAdmin) return;
+                    showOptions({
+                      title: rowLabel,
+                      options: buildSegmentSkipOptions(current),
+                      onSelect: (value) => updateSettings({ [row.key]: value }),
+                    });
+                  }}
+                />
+              );
+            })}
+          </>
+        );
+      case "system":
+        return (
+          <>
+            {/* Plugins Section — lookups the client makes directly, without
+              going through Jellyfin. */}
+            <TVSectionHeader title={t("home.settings.plugins.plugins_title")} />
+            <TVSettingsToggle
+              disabledByAdmin={pluginSettings?.wikidataAwardsEnabled?.locked}
+              label={t("home.settings.plugins.wikidata_awards")}
+              value={settings.wikidataAwardsEnabled}
+              onToggle={(value) =>
+                updateSettings({ wikidataAwardsEnabled: value })
+              }
+            />
+            {!!SENTRY_DSN && (
+              <TVSettingsToggle
+                label={t("home.settings.plugins.crash_reports")}
+                value={settings.sentryEnabled}
+                disabledByAdmin={pluginSettings?.sentryEnabled?.locked === true}
+                onToggle={(value) => updateSettings({ sentryEnabled: value })}
+              />
+            )}
+
+            {/* Custom proxy auth headers for Jellyfin and each integration */}
+            <TVCustomHeadersSection
+              serverUrl={storage.getString("serverUrl")}
+            />
+
+            {/* Storage Section */}
+            <TVSectionHeader title={t("home.settings.storage.storage_title")} />
+            <TVSettingsOptionButton
+              label={t("home.settings.storage.clear_all_cache")}
+              value=''
+              onPress={handleClearCache}
+            />
+
+            <TVSectionHeader title={t("home.settings.tv.about")} />
+            <TVSettingsRow
+              label={t("home.settings.user_info.app_version")}
+              value={getVersionInfo().display}
+              showChevron={false}
+            />
+            <TVAppUpdateOption
+              controller={appUpdate}
+              disabled={isAnyModalOpen}
+            />
+          </>
+        );
+    }
+  };
+
   return (
     <View style={{ flex: 1, backgroundColor: HillsTheme.background }}>
       <TVBelowTabBar>
-        <ScrollView
-          style={{ flex: 1 }}
-          contentContainerStyle={{
+        <View
+          style={{
             paddingTop: contentTop,
-            paddingBottom: insets.bottom + 60,
-            paddingHorizontal: insets.left + 120,
+            paddingHorizontal: contentHorizontal,
           }}
-          showsVerticalScrollIndicator={false}
         >
-          {/* Header */}
           <TVSecretTitleTrigger
             testID='tv-settings-title'
             title={t("home.settings.settings_title")}
-            onTogglePrivateMode={handleTogglePrivateMode}
+            onTogglePrivateMode={() => {
+              setActiveCategory("account");
+              handleTogglePrivateMode();
+            }}
             disabled={isAnyModalOpen}
             style={{ marginBottom: 8 }}
             textStyle={{
@@ -1030,794 +1930,34 @@ export default function SettingsTV() {
               color: "#FFFFFF",
             }}
           />
-
-          {showPrivateMode && (
-            <View style={{ marginBottom: 16 }}>
-              <Text
-                style={{
-                  fontSize: typography.callout,
-                  color: HillsTheme.textSecondary,
-                  marginBottom: 8,
-                }}
-              >
-                {t("servers.private_mode_banner")}
-              </Text>
-              <TVSettingsOptionButton
-                label={t("servers.private_mode_done")}
-                value={t("servers.private_badge")}
-                onPress={handleTogglePrivateMode}
-                disabled={isAnyModalOpen}
-              />
-            </View>
-          )}
-
-          {/* Account Section */}
-          <TVSectionHeader title={t("home.settings.switch_user.account")} />
-          <TVSettingsOptionButton
-            label={t("servers.title")}
-            value={api?.basePath ? api.basePath : "-"}
-            onPress={() => router.push("/(auth)/servers")}
+          <TVSettingsTabs
+            activeCategory={activeCategory}
+            onSelect={setActiveCategory}
             disabled={isAnyModalOpen}
           />
-          <TVSettingsOptionButton
-            ref={switchUserRowRef}
-            label={t("home.settings.switch_user.switch_user")}
-            value={user?.Name || "-"}
-            onPress={handleSwitchUser}
-            disabled={!hasOtherAccounts || isAnyModalOpen}
-          />
-          {showPrivateMode &&
-            currentServer?.accounts.map((account) => {
-              const entryKey = buildServerSessionKey(
-                currentServer.address,
-                account.userId,
-              );
-              const accountPrivate = isAccountPrivate(currentServer, account);
-              const isTempRevealed =
-                accountPrivate && temporarilyRevealedKeys.includes(entryKey);
-              const statusLabel = isTempRevealed
-                ? t("servers.temp_public_badge")
-                : accountPrivate
-                  ? t("servers.private_badge")
-                  : t("servers.make_private");
-              return (
-                <TVSettingsOptionButton
-                  key={account.userId}
-                  label={account.username}
-                  value={statusLabel}
-                  onPress={() => handleManageAccountPrivacy(account)}
-                  disabled={isAnyModalOpen}
-                />
-              );
-            })}
-
-          {syncPlayAvailable && (
-            <>
-              <TVSectionHeader title={t("syncplay.title")} />
-              <TVSettingsToggle
-                label={t("syncplay.ignore_wait")}
-                value={settings.syncPlayIgnoreWait}
-                onToggle={(value) =>
-                  updateSettings({ syncPlayIgnoreWait: value })
-                }
-              />
-            </>
-          )}
-
-          {/* Security Section */}
-          <TVSectionHeader title={t("home.settings.security.title")} />
-          <TVSettingsOptionButton
-            label={t("home.settings.security.inactivity_timeout.title")}
-            value={inactivityTimeoutLabel}
-            onPress={() =>
-              showOptions({
-                title: t("home.settings.security.inactivity_timeout.title"),
-                options: inactivityTimeoutOptions,
-                onSelect: (value) =>
-                  updateSettings({ inactivityTimeout: value }),
-              })
-            }
-          />
-
-          {/* Video Player Section */}
-          <TVSectionHeader title={t("home.settings.video_player.title")} />
-
-          {/* Engine selector — Android TV only */}
-          {isAndroidTv && (
-            <>
-              <TVSettingsOptionButton
-                disabledByAdmin={pluginSettings?.videoPlayer?.locked}
-                label={t("home.settings.video_player.title")}
-                value={videoPlayerLabel}
-                onPress={() =>
-                  showOptions({
-                    title: t("home.settings.video_player.title"),
-                    options: videoPlayerOptions,
-                    onSelect: (value) => updateSettings({ videoPlayer: value }),
-                  })
-                }
-              />
-              {!isMpv && (
-                <Text style={playerNoteStyle}>
-                  {t("home.settings.video_player.exoplayer_note")}
-                </Text>
-              )}
-              {isMpv && (
-                <Text style={playerNoteStyle}>
-                  {t("home.settings.video_player.mpv_note")}
-                </Text>
-              )}
-            </>
-          )}
-
-          {/* Native tvOS player — Apple TV on tvOS 26+, default on */}
-          {isNativePlayerSupportedTV && (
-            <>
-              <TVSettingsToggle
-                disabledByAdmin={pluginSettings?.nativeVideoPlayerTV?.locked}
-                label={t("home.settings.video_player.native_tv")}
-                value={settings.nativeVideoPlayerTV}
-                onToggle={(value) =>
-                  updateSettings({ nativeVideoPlayerTV: value })
-                }
-              />
-              <Text style={playerNoteStyle}>
-                {t("home.settings.video_player.native_tv_note")}
-              </Text>
-            </>
-          )}
-
-          {/* Native Android TV player opt-in — Android TV, default off */}
-          {isAndroidTv && (
-            <>
-              <TVSettingsToggle
-                disabledByAdmin={
-                  pluginSettings?.nativeVideoPlayerAndroidTV?.locked
-                }
-                label={t("home.settings.video_player.native_tv")}
-                value={settings.nativeVideoPlayerAndroidTV === true}
-                onToggle={(value) =>
-                  updateSettings({ nativeVideoPlayerAndroidTV: value })
-                }
-              />
-              <Text style={playerNoteStyle}>
-                {t("home.settings.video_player.native_android_tv_note")}
-              </Text>
-            </>
-          )}
-
-          <TVSettingsOptionButton
-            disabledByAdmin={pluginSettings?.defaultBitrate?.locked}
-            label={t("home.settings.other.default_quality")}
-            value={
-              settings.defaultBitrate
-                ? bitrateLabel(t, settings.defaultBitrate)
-                : ""
-            }
-            onPress={() =>
-              showOptions({
-                title: t("home.settings.other.default_quality"),
-                options: bitrateOptions(t, settings.defaultBitrate),
-                onSelect: (value) => updateSettings({ defaultBitrate: value }),
-              })
-            }
-          />
-
-          <TVAutoQualitySettings />
-
-          {/* Refresh-rate matching — native Android TV player only (the JS
-              route reads no contentFrameRate), default off: the display mode
-              switch is non-seamless on most panels, a brief black flash on
-              frame-rate changes. */}
-          {isAndroidTv && isNativeChromeActive(settings) && (
-            <>
-              <TVSettingsToggle
-                disabledByAdmin={pluginSettings?.matchRefreshRate?.locked}
-                label={t("home.settings.video_player.match_refresh_rate")}
-                value={settings.matchRefreshRate === true}
-                onToggle={(value) =>
-                  updateSettings({ matchRefreshRate: value })
-                }
-              />
-              <Text style={playerNoteStyle}>
-                {t("home.settings.video_player.match_refresh_rate_note")}
-              </Text>
-            </>
-          )}
-
-          <TVSettingsToggle
-            disabledByAdmin={pluginSettings?.showResumeDialog?.locked}
-            label={t("home.settings.other.resume_dialog")}
-            value={settings.showResumeDialog}
-            onToggle={(value) => updateSettings({ showResumeDialog: value })}
-          />
-
-          <TVSettingsToggle
-            disabledByAdmin={
-              pluginSettings?.confirmBeforeStoppingPlayback?.locked
-            }
-            label={t("home.settings.other.confirm_before_stopping_playback")}
-            value={settings.confirmBeforeStoppingPlayback}
-            onToggle={(value) =>
-              updateSettings({ confirmBeforeStoppingPlayback: value })
-            }
-          />
-
-          {/* Only the native TV players ask "Still watching?", and only
-              instead of an autoplay */}
-          {isNativeChromeActive(settings) && settings.autoPlayNextEpisode && (
-            <TVSettingsOptionButton
-              disabledByAdmin={pluginSettings?.stillWatchingPreset?.locked}
-              label={t("home.settings.other.still_watching")}
-              value={stillWatchingPresetLabel(t, settings.stillWatchingPreset)}
-              onPress={() =>
-                showOptions({
-                  title: t("home.settings.other.still_watching"),
-                  options: stillWatchingOptions,
-                  onSelect: (value) =>
-                    updateSettings({ stillWatchingPreset: value }),
-                })
-              }
-            />
-          )}
-
-          {/* Audio Section */}
-          <TVSectionHeader title={t("home.settings.audio.audio_title")} />
-          <TVSettingsOptionButton
-            label={t("home.settings.audio.audio_language")}
-            value={audioLanguageLabel}
-            disabledByAdmin={pluginSettings?.defaultAudioLanguage?.locked}
-            disabled={!isReady}
-            onPress={() =>
-              showOptions({
-                title: t("home.settings.audio.language"),
-                options: audioLanguageOptions,
-                onSelect: (value) =>
-                  updateMediaSettings({ defaultAudioLanguage: value }),
-              })
-            }
-          />
-          <TVSettingsToggle
-            label={t("home.settings.audio.play_default_audio_track")}
-            value={settings.playDefaultAudioTrack}
-            disabledByAdmin={pluginSettings?.playDefaultAudioTrack?.locked}
-            onToggle={(value) =>
-              updateMediaSettings({ playDefaultAudioTrack: value })
-            }
-          />
-          <TVSettingsToggle
-            label={t("home.settings.audio.set_audio_track")}
-            value={settings.rememberAudioSelections}
-            disabledByAdmin={pluginSettings?.rememberAudioSelections?.locked}
-            onToggle={(value) =>
-              updateMediaSettings({ rememberAudioSelections: value })
-            }
-          />
-          <TVSettingsOptionButton
-            label={t("home.settings.audio.transcode_mode.title")}
-            value={audioTranscodeLabel}
-            disabledByAdmin={pluginSettings?.audioTranscodeMode?.locked}
-            onPress={() =>
-              showOptions({
-                title: t("home.settings.audio.transcode_mode.title"),
-                options: audioTranscodeModeOptions,
-                onSelect: (value) =>
-                  updateSettings({ audioTranscodeMode: value }),
-              })
-            }
-          />
-
-          {/* Subtitles Section */}
-          <TVSectionHeader
-            title={t("home.settings.subtitles.subtitle_title")}
-          />
-          <TVSettingsOptionButton
-            label={t("home.settings.subtitles.subtitle_language")}
-            value={subtitleLanguageLabel}
-            disabledByAdmin={pluginSettings?.defaultSubtitleLanguage?.locked}
-            onPress={() =>
-              showOptions({
-                title: t("home.settings.subtitles.language"),
-                options: subtitleLanguageOptions,
-                onSelect: (value) =>
-                  updateMediaSettings({ defaultSubtitleLanguage: value }),
-              })
-            }
-          />
-          <TVSettingsOptionButton
-            label={t("home.settings.subtitles.subtitle_mode")}
-            value={subtitleModeLabel}
-            disabledByAdmin={pluginSettings?.subtitleMode?.locked}
-            onPress={() =>
-              showOptions({
-                title: t("home.settings.subtitles.subtitle_mode"),
-                options: subtitleModeOptions,
-                onSelect: (value) =>
-                  updateMediaSettings({ subtitleMode: value }),
-              })
-            }
-          />
-          <TVSettingsToggle
-            label={t("home.settings.subtitles.set_subtitle_track")}
-            value={settings.rememberSubtitleSelections}
-            disabledByAdmin={pluginSettings?.rememberSubtitleSelections?.locked}
-            onToggle={(value) =>
-              updateMediaSettings({ rememberSubtitleSelections: value })
-            }
-          />
-
-          {/* Subtitle Appearance Section */}
-          <TVSectionHeader
-            title={t("home.settings.subtitles.subtitle_appearance_title")}
-          />
-          <TVSettingsOptionButton
-            label={t("home.settings.subtitles.subtitle_font")}
-            value={subtitleFontLabel}
-            disabledByAdmin={pluginSettings?.subtitleFont?.locked}
-            onPress={() =>
-              showOptions({
-                title: t("home.settings.subtitles.subtitle_font"),
-                options: fontOptions,
-                onSelect: (value) => updateSettings({ subtitleFont: value }),
-              })
-            }
-          />
-          <TVSettingsOptionButton
-            label={t("home.settings.subtitles.subtitle_color")}
-            value={subtitleColorLabel}
-            disabledByAdmin={pluginSettings?.subtitleColor?.locked}
-            onPress={() =>
-              showOptions({
-                title: t("home.settings.subtitles.subtitle_color"),
-                options: subtitleColorOptions,
-                onSelect: (value) => updateSettings({ subtitleColor: value }),
-              })
-            }
-          />
-          <TVSettingsToggle
-            label={t("home.settings.subtitles.subtitles_on_mute")}
-            value={settings.subtitlesOnMute}
-            disabled={pluginSettings?.subtitlesOnMute?.locked}
-            onToggle={(value) => updateSettings({ subtitlesOnMute: value })}
-          />
-          {settings.subtitlesOnMute && (
-            <TVSettingsToggle
-              label={t(
-                "home.settings.subtitles.subtitles_on_mute_allow_restart",
-              )}
-              value={settings.subtitlesOnMuteAllowRestart}
-              disabled={pluginSettings?.subtitlesOnMuteAllowRestart?.locked}
-              onToggle={(value) =>
-                updateSettings({ subtitlesOnMuteAllowRestart: value })
-              }
-            />
-          )}
-          <TVSettingsStepper
-            label={t("home.settings.subtitles.subtitle_size")}
-            value={settings.subtitleSize}
-            disabledByAdmin={pluginSettings?.subtitleSize?.locked}
-            onDecrease={() => {
-              const newValue = Math.max(0.1, settings.subtitleSize - 0.1);
-              updateSettings({
-                subtitleSize: Math.round(newValue * 10) / 10,
-              });
+        </View>
+        <TVFocusGuideView
+          autoFocus
+          trapFocusLeft
+          trapFocusRight
+          focusable={!isAnyModalOpen}
+          style={{ flex: 1 }}
+        >
+          <ScrollView
+            // Each category opens at the top. Keep the tabs outside this view so
+            // changing the category leaves the focused tab mounted.
+            key={activeCategory}
+            style={{ flex: 1 }}
+            contentContainerStyle={{
+              paddingBottom: insets.bottom + 60,
+              paddingHorizontal: contentHorizontal,
             }}
-            onIncrease={() => {
-              const newValue = Math.min(3.0, settings.subtitleSize + 0.1);
-              updateSettings({
-                subtitleSize: Math.round(newValue * 10) / 10,
-              });
-            }}
-            formatValue={(v) => `${v.toFixed(1)}x`}
-          />
-          <TVSettingsStepper
-            label={t("home.settings.subtitles.subtitle_margin_y")}
-            value={
-              settings.subtitleMarginY ?? defaultValues.subtitleMarginY ?? 0
-            }
-            disabledByAdmin={pluginSettings?.subtitleMarginY?.locked}
-            onDecrease={() => {
-              const newValue = Math.max(
-                -100,
-                (settings.subtitleMarginY ??
-                  defaultValues.subtitleMarginY ??
-                  0) - 5,
-              );
-              updateSettings({ subtitleMarginY: newValue });
-            }}
-            onIncrease={() => {
-              const newValue = Math.min(
-                100,
-                (settings.subtitleMarginY ??
-                  defaultValues.subtitleMarginY ??
-                  0) + 5,
-              );
-              updateSettings({ subtitleMarginY: newValue });
-            }}
-          />
-          {isMpv && (
-            <TVSettingsOptionButton
-              label={t("home.settings.subtitles.subtitle_align_x")}
-              value={alignXLabel}
-              disabledByAdmin={pluginSettings?.subtitleAlignX?.locked}
-              // ExoPlayer follows authored cue alignment; hide on ExoPlayer.
-              onPress={() =>
-                showOptions({
-                  title: t("home.settings.subtitles.subtitle_align_x"),
-                  options: alignXOptions,
-                  onSelect: (value) =>
-                    updateSettings({
-                      subtitleAlignX: value as "left" | "center" | "right",
-                    }),
-                })
-              }
-            />
-          )}
-          <TVSettingsOptionButton
-            label={t("home.settings.subtitles.subtitle_align_y")}
-            value={alignYLabel}
-            disabledByAdmin={pluginSettings?.subtitleAlignY?.locked}
-            onPress={() =>
-              showOptions({
-                title: t("home.settings.subtitles.subtitle_align_y"),
-                options: alignYOptions,
-                onSelect: (value) =>
-                  updateSettings({
-                    subtitleAlignY: value as "top" | "center" | "bottom",
-                  }),
-              })
-            }
-          />
-          <TVSettingsToggle
-            label={t("home.settings.subtitles.subtitle_background")}
-            value={settings.subtitleBackground}
-            disabledByAdmin={pluginSettings?.subtitleBackground?.locked}
-            onToggle={(value) => updateSettings({ subtitleBackground: value })}
-          />
-          {settings.subtitleBackground && (
-            <TVSettingsStepper
-              label={t("home.settings.subtitles.subtitle_background_opacity")}
-              value={settings.subtitleBackgroundOpacity ?? 60}
-              disabledByAdmin={
-                pluginSettings?.subtitleBackgroundOpacity?.locked
-              }
-              onDecrease={() => {
-                const newValue = Math.max(
-                  0,
-                  (settings.subtitleBackgroundOpacity ?? 60) - 5,
-                );
-                updateSettings({ subtitleBackgroundOpacity: newValue });
-              }}
-              onIncrease={() => {
-                const newValue = Math.min(
-                  100,
-                  (settings.subtitleBackgroundOpacity ?? 60) + 5,
-                );
-                updateSettings({ subtitleBackgroundOpacity: newValue });
-              }}
-              formatValue={(v) => `${v}%`}
-            />
-          )}
-          {settings.subtitleBackground && isMpv && (
-            <TVSettingsStepper
-              label={t("home.settings.subtitles.subtitle_background_padding")}
-              value={settings.subtitleBackgroundPadding ?? 8}
-              disabledByAdmin={
-                pluginSettings?.subtitleBackgroundPadding?.locked
-              }
-              onDecrease={() => {
-                const newValue = Math.max(
-                  0,
-                  (settings.subtitleBackgroundPadding ?? 8) - 1,
-                );
-                updateSettings({ subtitleBackgroundPadding: newValue });
-              }}
-              onIncrease={() => {
-                const newValue = Math.min(
-                  30,
-                  (settings.subtitleBackgroundPadding ?? 8) + 1,
-                );
-                updateSettings({ subtitleBackgroundPadding: newValue });
-              }}
-            />
-          )}
-
-          {/* OpenSubtitles Section */}
-          <TVSectionHeader
-            title={t("home.settings.subtitles.opensubtitles_title")}
-          />
-          <Text
-            style={{
-              color: "#9CA3AF",
-              fontSize: typography.callout - 2,
-              marginBottom: 16,
-              marginLeft: 8,
-            }}
+            showsVerticalScrollIndicator={false}
+            removeClippedSubviews={false}
           >
-            {t("home.settings.subtitles.opensubtitles_hint")}
-          </Text>
-          <TVSettingsTextInput
-            label={t("home.settings.subtitles.opensubtitles_api_key")}
-            value={openSubtitlesApiKey}
-            placeholder={t(
-              "home.settings.subtitles.opensubtitles_api_key_placeholder",
-            )}
-            onChangeText={setOpenSubtitlesApiKey}
-            onBlur={() => updateSettings({ openSubtitlesApiKey })}
-            secureTextEntry
-          />
-          <Text
-            style={{
-              color: "#6B7280",
-              fontSize: typography.callout - 4,
-              marginTop: 8,
-              marginLeft: 8,
-            }}
-          >
-            {t("home.settings.subtitles.opensubtitles_get_key")}
-          </Text>
-
-          {/* Buffer + video output sections — MPV only. The buffer knobs
-              steer mpv's demuxer cache and vo gpu-next/gpu is a libmpv
-              concept; ExoPlayer derives its LoadControl internally, so with
-              it selected these settings would be dead, and a stale value
-              could imply it still steers playback. */}
-          {isMpv && (
-            <>
-              <TVSectionHeader title={t("home.settings.buffer.title")} />
-              <TVSettingsOptionButton
-                label={t("home.settings.buffer.cache_mode")}
-                value={cacheModeLabel}
-                onPress={() =>
-                  showOptions({
-                    title: t("home.settings.buffer.cache_mode"),
-                    options: cacheModeOptions,
-                    onSelect: (value) =>
-                      updateSettings({ mpvCacheEnabled: value }),
-                  })
-                }
-              />
-
-              {shouldShowMpvVoDriverSetting(isMpv) && (
-                <>
-                  <TVSectionHeader title={t("home.settings.vo_driver.title")} />
-                  <TVSettingsOptionButton
-                    label={t("home.settings.vo_driver.vo_mode")}
-                    value={voDriverLabel}
-                    onPress={() =>
-                      showOptions({
-                        title: t("home.settings.vo_driver.vo_mode"),
-                        options: voDriverOptions,
-                        onSelect: (value) =>
-                          updateSettings({ mpvVoDriver: value }),
-                      })
-                    }
-                  />
-                </>
-              )}
-
-              <TVSettingsStepper
-                label={t("home.settings.buffer.buffer_duration")}
-                value={settings.mpvCacheSeconds ?? 10}
-                onDecrease={() => {
-                  const newValue = Math.max(
-                    5,
-                    (settings.mpvCacheSeconds ?? 10) - 5,
-                  );
-                  updateSettings({ mpvCacheSeconds: newValue });
-                }}
-                onIncrease={() => {
-                  const newValue = Math.min(
-                    120,
-                    (settings.mpvCacheSeconds ?? 10) + 5,
-                  );
-                  updateSettings({ mpvCacheSeconds: newValue });
-                }}
-                formatValue={(v) =>
-                  `${v}${t("home.settings.media_controls.seconds_unit")}`
-                }
-              />
-              <TVSettingsStepper
-                label={t("home.settings.buffer.max_cache_size")}
-                value={settings.mpvDemuxerMaxBytes ?? 150}
-                onDecrease={() => {
-                  const newValue = Math.max(
-                    50,
-                    (settings.mpvDemuxerMaxBytes ?? 150) - 25,
-                  );
-                  updateSettings({ mpvDemuxerMaxBytes: newValue });
-                }}
-                onIncrease={() => {
-                  const newValue = Math.min(
-                    500,
-                    (settings.mpvDemuxerMaxBytes ?? 150) + 25,
-                  );
-                  updateSettings({ mpvDemuxerMaxBytes: newValue });
-                }}
-                formatValue={(v) => `${v} MB`}
-              />
-              <TVSettingsStepper
-                label={t("home.settings.buffer.max_backward_cache")}
-                value={settings.mpvDemuxerMaxBackBytes ?? 50}
-                onDecrease={() => {
-                  const newValue = Math.max(
-                    25,
-                    (settings.mpvDemuxerMaxBackBytes ?? 50) - 25,
-                  );
-                  updateSettings({ mpvDemuxerMaxBackBytes: newValue });
-                }}
-                onIncrease={() => {
-                  const newValue = Math.min(
-                    200,
-                    (settings.mpvDemuxerMaxBackBytes ?? 50) + 25,
-                  );
-                  updateSettings({ mpvDemuxerMaxBackBytes: newValue });
-                }}
-                formatValue={(v) => `${v} MB`}
-              />
-            </>
-          )}
-
-          {/* Segment Skip Section */}
-          <TVSectionHeader
-            title={t("home.settings.other.segment_skip_settings")}
-          />
-          {SEGMENT_SKIP_ROWS.map((row, _index) => {
-            const current = (settings[row.key] ?? "ask") as SegmentSkipMode;
-            const rowLabel = t(`home.settings.other.${row.labelKey}`);
-            const lockedByAdmin = pluginSettings?.[row.key]?.locked ?? false;
-            return (
-              <TVSettingsOptionButton
-                key={row.key}
-                label={rowLabel}
-                value={segmentSkipModeLabel(current)}
-                disabledByAdmin={lockedByAdmin}
-                onPress={() => {
-                  if (lockedByAdmin) return;
-                  showOptions({
-                    title: rowLabel,
-                    options: buildSegmentSkipOptions(current),
-                    onSelect: (value) => updateSettings({ [row.key]: value }),
-                  });
-                }}
-              />
-            );
-          })}
-
-          {/* Appearance Section */}
-          <TVSectionHeader title={t("home.settings.appearance.title")} />
-          <TVSettingsOptionButton
-            label={t("home.settings.appearance.display_size")}
-            value={typographyScaleLabel}
-            onPress={() =>
-              showOptions({
-                title: t("home.settings.appearance.display_size"),
-                options: typographyScaleOptions,
-                onSelect: (value) =>
-                  updateSettings({ tvTypographyScale: value }),
-              })
-            }
-          />
-          <TVSettingsOptionButton
-            label={t("home.settings.languages.app_language")}
-            value={languageLabel}
-            onPress={() =>
-              showOptions({
-                title: t("home.settings.languages.app_language"),
-                options: languageOptions,
-                onSelect: (value) =>
-                  updateSettings({ preferedLanguage: value }),
-              })
-            }
-          />
-          <TVSettingsToggle
-            label={t(
-              "home.settings.appearance.merge_next_up_continue_watching",
-            )}
-            value={settings.mergeNextUpAndContinueWatching}
-            onToggle={(value) =>
-              updateSettings({ mergeNextUpAndContinueWatching: value })
-            }
-          />
-          <TVSettingsToggle
-            label={t("home.settings.appearance.show_upcoming_on_home")}
-            value={settings.showUpcomingOnHome}
-            onToggle={(value) => updateSettings({ showUpcomingOnHome: value })}
-          />
-          <TVSettingsToggle
-            label={t("home.settings.appearance.use_episode_images_next_up")}
-            value={settings.useEpisodeImagesForNextUp}
-            onToggle={(value) =>
-              updateSettings({ useEpisodeImagesForNextUp: value })
-            }
-          />
-          <TVSettingsToggle
-            label={t("home.settings.appearance.show_home_backdrop")}
-            value={settings.showHomeBackdrop}
-            onToggle={(value) => updateSettings({ showHomeBackdrop: value })}
-          />
-          <TVSettingsToggle
-            disabledByAdmin={pluginSettings?.showHeroCarousel?.locked}
-            label={t("home.settings.appearance.show_hero_carousel")}
-            value={settings.showHeroCarousel}
-            onToggle={(value) => updateSettings({ showHeroCarousel: value })}
-          />
-          <TVSettingsToggle
-            label={t("home.settings.appearance.show_series_poster_on_episode")}
-            value={settings.showSeriesPosterOnEpisode}
-            onToggle={(value) =>
-              updateSettings({ showSeriesPosterOnEpisode: value })
-            }
-          />
-          <TVSettingsToggle
-            label={t("home.settings.appearance.theme_music")}
-            value={settings.tvThemeMusicEnabled}
-            onToggle={(value) => updateSettings({ tvThemeMusicEnabled: value })}
-          />
-
-          {/* Plugins Section — lookups the client makes directly, without
-              going through Jellyfin. */}
-          <TVSectionHeader title={t("home.settings.plugins.plugins_title")} />
-          <TVSettingsToggle
-            label={t("home.settings.plugins.wikidata_awards")}
-            value={settings.wikidataAwardsEnabled}
-            onToggle={(value) =>
-              updateSettings({ wikidataAwardsEnabled: value })
-            }
-          />
-          <TVSettingsToggle
-            label={t("home.settings.plugins.opensubtitles_enabled")}
-            value={settings.openSubtitlesEnabled}
-            onToggle={(value) =>
-              updateSettings({ openSubtitlesEnabled: value })
-            }
-          />
-          {!!SENTRY_DSN && (
-            <TVSettingsToggle
-              label={t("home.settings.plugins.crash_reports")}
-              value={settings.sentryEnabled}
-              disabledByAdmin={pluginSettings?.sentryEnabled?.locked === true}
-              onToggle={(value) => updateSettings({ sentryEnabled: value })}
-            />
-          )}
-
-          {/* Custom proxy auth headers for Jellyfin and each integration */}
-          <TVCustomHeadersSection serverUrl={storage.getString("serverUrl")} />
-
-          {/* Storage Section */}
-          <TVSectionHeader title={t("home.settings.storage.storage_title")} />
-          <TVSettingsOptionButton
-            label={t("home.settings.storage.clear_all_cache")}
-            value=''
-            onPress={handleClearCache}
-          />
-
-          {/* User Section */}
-          <TVSectionHeader
-            title={t("home.settings.user_info.user_info_title")}
-          />
-          <TVSettingsRow
-            label={t("home.settings.user_info.user")}
-            value={user?.Name || "-"}
-            showChevron={false}
-          />
-          <TVSettingsRow
-            label={t("home.settings.user_info.server")}
-            value={api?.basePath || "-"}
-            showChevron={false}
-          />
-          <TVSettingsRow
-            label={t("home.settings.user_info.app_version")}
-            value={getVersionInfo().display}
-            showChevron={false}
-          />
-          <TVAppUpdateOption disabled={isAnyModalOpen} />
-
-          {/* Logout Button */}
-          <View style={{ marginTop: 48, alignItems: "center" }}>
-            <TVLogoutButton onPress={logout} />
-          </View>
-        </ScrollView>
+            {renderCategory()}
+          </ScrollView>
+        </TVFocusGuideView>
       </TVBelowTabBar>
 
       {/* PIN Entry Modal */}

@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react-native";
+import type { AppUpdateController } from "@/hooks/useAppUpdate";
 import { stubReactNative } from "@/test-utils/reactNative";
 import { TVAppUpdateOption } from "./TVAppUpdateOption";
 
@@ -11,26 +12,8 @@ let mockSettings: {
   updateProxyUrl: string;
   tvTypographyScale: string;
 };
-let mockState: {
-  status:
-    | "idle"
-    | "checking"
-    | "up-to-date"
-    | "available"
-    | "installing"
-    | "error";
-  channel: "developer" | "stable";
-  update: { version: string } | null;
-  error: "check" | "install" | "invalid-proxy" | null;
-  progress: number | null;
-  activeProxyUrl: string | null;
-  check: () => Promise<void>;
-  install: () => Promise<void>;
-};
+let mockState: AppUpdateController;
 
-jest.mock("@/hooks/useAppUpdate", () => ({
-  useAppUpdate: () => mockState,
-}));
 jest.mock("@/providers/InactivityProvider", () => ({
   useInactivity: () => ({ resetTimer: jest.fn() }),
 }));
@@ -81,7 +64,7 @@ describe("TVAppUpdateOption", () => {
   });
 
   test("renders check for updates and proxy toggle on Android TV release builds", async () => {
-    await render(<TVAppUpdateOption />);
+    await render(<TVAppUpdateOption controller={mockState} />);
 
     expect(
       screen.getByText("home.settings.user_info.check_for_updates"),
@@ -106,7 +89,7 @@ describe("TVAppUpdateOption", () => {
       ...mockSettings,
       updateProxyEnabled: true,
     };
-    await render(<TVAppUpdateOption />);
+    await render(<TVAppUpdateOption controller={mockState} />);
 
     const input = screen.getByPlaceholderText(
       "home.settings.user_info.update_proxy_url_placeholder",
@@ -125,7 +108,9 @@ describe("TVAppUpdateOption", () => {
       updateProxyEnabled: true,
       updateProxyUrl: "not-valid",
     };
-    const { rerender } = await render(<TVAppUpdateOption />);
+    const { rerender } = await render(
+      <TVAppUpdateOption controller={mockState} />,
+    );
 
     expect(
       screen.getByText("home.settings.user_info.update_proxy_invalid"),
@@ -140,7 +125,7 @@ describe("TVAppUpdateOption", () => {
       ...baseState(),
       activeProxyUrl: "https://gh-proxy.com/",
     };
-    await rerender(<TVAppUpdateOption />);
+    await rerender(<TVAppUpdateOption controller={mockState} />);
 
     expect(
       screen.getByText(
@@ -150,26 +135,28 @@ describe("TVAppUpdateOption", () => {
   });
 
   test("is hidden on non-TV, iOS, and debug builds", async () => {
-    const { rerender } = await render(<TVAppUpdateOption />);
+    const { rerender } = await render(
+      <TVAppUpdateOption controller={mockState} />,
+    );
     expect(
       screen.queryByText("home.settings.user_info.check_for_updates"),
     ).toBeTruthy();
 
     stubReactNative({ OS: "android", isTV: false });
-    await rerender(<TVAppUpdateOption />);
+    await rerender(<TVAppUpdateOption controller={mockState} />);
     expect(
       screen.queryByText("home.settings.user_info.check_for_updates"),
     ).toBeNull();
 
     stubReactNative({ OS: "ios", isTV: true });
-    await rerender(<TVAppUpdateOption />);
+    await rerender(<TVAppUpdateOption controller={mockState} />);
     expect(
       screen.queryByText("home.settings.user_info.check_for_updates"),
     ).toBeNull();
 
     stubReactNative({ OS: "android", isTV: true });
     (globalThis as { __DEV__?: boolean }).__DEV__ = true;
-    await rerender(<TVAppUpdateOption />);
+    await rerender(<TVAppUpdateOption controller={mockState} />);
     expect(
       screen.queryByText("home.settings.user_info.check_for_updates"),
     ).toBeNull();

@@ -1,5 +1,6 @@
 import { act, fireEvent, render, waitFor } from "@testing-library/react-native";
 import { QueryWrapper } from "@/test-utils/queryWrapper";
+import { stubReactNative } from "@/test-utils/reactNative";
 import type { SavedServer } from "@/utils/secureCredentials";
 
 /**
@@ -43,6 +44,10 @@ const mockShowUserSwitchModal = jest.fn();
 const mockRequestTVFocus = jest.fn();
 const mockShowOptions = jest.fn();
 const mockUpdateAccountPrivacy = jest.fn();
+const mockUpdateSettings = jest.fn();
+const mockCheckForUpdate = jest.fn();
+let mockPluginSettings: Record<string, { locked: boolean }> | undefined;
+let mockSettingsOverrides: Record<string, unknown> = {};
 
 jest.mock("@/components/login/TVPINEntryModal", () => ({
   TVPINEntryModal: (props: { visible: boolean; onClose: () => void }) => {
@@ -53,6 +58,12 @@ jest.mock("@/components/login/TVPINEntryModal", () => ({
 jest.mock("@/utils/requestTVFocus", () => ({
   requestTVFocus: (view: unknown) => mockRequestTVFocus(view),
 }));
+// Jest's host view has no codegen command to clear native focus destinations.
+jest.mock("react-native/Libraries/Components/View/ViewNativeComponent", () => ({
+  __esModule: true,
+  default: "RCTView",
+  Commands: { setDestinations: jest.fn() },
+}));
 jest.mock(
   "react-native-mmkv",
   () => jest.requireActual("@/test-utils/mmkv").mmkvModule,
@@ -62,10 +73,23 @@ jest.mock(
 jest.mock("@/components/BitrateSelector", () => ({
   BITRATES: [{ key: "Max", value: undefined }],
 }));
-jest.mock("@/utils/atoms/settings", () => ({
-  ...jest.requireActual("@/utils/atoms/settings"),
-  ...jest.requireActual("@/test-utils/settings").makeSettingsModule(),
-}));
+jest.mock("@/utils/atoms/settings", () => {
+  const settingsModule = jest
+    .requireActual("@/test-utils/settings")
+    .makeSettingsModule();
+  return {
+    ...jest.requireActual("@/utils/atoms/settings"),
+    ...settingsModule,
+    useSettings: () => ({
+      settings: {
+        ...settingsModule.useSettings().settings,
+        ...mockSettingsOverrides,
+      },
+      updateSettings: mockUpdateSettings,
+      pluginSettings: mockPluginSettings,
+    }),
+  };
+});
 jest.mock(
   "@/utils/atoms/api",
   () => jest.requireActual("@/test-utils/jellyfinProvider").apiAtomsModule,
@@ -103,6 +127,10 @@ jest.mock("@/utils/secureCredentials", () => ({
 jest.mock("@/utils/topshelf/cache", () => ({
   clearTopShelfCacheSafely: jest.fn(),
 }));
+jest.mock("@/utils/appUpdates", () => ({
+  ...jest.requireActual("@/utils/appUpdates"),
+  checkForUpdate: () => mockCheckForUpdate(),
+}));
 // The Auto quality rows format their labels with the language.
 jest.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -111,6 +139,7 @@ jest.mock("react-i18next", () => ({
   }),
 }));
 
+stubReactNative({ OS: "android", isTV: true });
 const SettingsTV = jest.requireActual("@/app/(auth)/settings.tv").default;
 
 /** The test api's server, with the signed-in user and a second, PIN protected account. */
@@ -152,9 +181,120 @@ beforeEach(() => {
   mockRequestTVFocus.mockReset();
   mockShowOptions.mockReset();
   mockUpdateAccountPrivacy.mockReset();
+  mockUpdateSettings.mockReset();
+  mockCheckForUpdate.mockReset();
+  mockPluginSettings = undefined;
+  mockSettingsOverrides = {};
 });
 
 describe("TV settings tab", () => {
+  test("switches categories on remote focus and keeps the tabs mounted", async () => {
+    const { getByRole, getByText, queryByText, getAllByRole, container } =
+      await render(<SettingsTV />, { wrapper: QueryWrapper });
+    expect(getAllByRole("tab")).toHaveLength(7);
+    getByRole("tab", {
+      name: "home.settings.tv.categories.account",
+      selected: true,
+    });
+    const playback = getByRole("tab", {
+      name: "home.settings.tv.categories.playback",
+    });
+    expect(queryByText("home.settings.other.resume_dialog")).toBeNull();
+
+    await fireEvent(playback, "focus");
+    expect(playback.props.accessibilityState.selected).toBe(true);
+    expect(getByText("home.settings.other.resume_dialog")).toBeTruthy();
+    expect(queryByText("home.settings.switch_user.switch_user")).toBeNull();
+    expect(preferredFocusNodes(container)).toHaveLength(0);
+
+    await fireEvent.press(
+      getByRole("tab", { name: "home.settings.tv.categories.subtitles" }),
+    );
+    expect(getByText("home.settings.subtitles.subtitle_font")).toBeTruthy();
+    expect(
+      getByText("home.settings.plugins.opensubtitles_enabled"),
+    ).toBeTruthy();
+    expect(queryByText("home.settings.other.resume_dialog")).toBeNull();
+  });
+
+  test("shows the administrator lock on the episode artwork switch", async () => {
+    mockPluginSettings = { useEpisodeImagesForNextUp: { locked: true } };
+    const { getByRole, getByText } = await render(<SettingsTV />, {
+      wrapper: QueryWrapper,
+    });
+    await fireEvent(
+      getByRole("tab", { name: "home.settings.tv.categories.appearance" }),
+      "focus",
+    );
+
+    expect(getByText("home.settings.disabled_by_admin")).toBeTruthy();
+    await fireEvent.press(
+      getByText("home.settings.appearance.use_episode_images_next_up"),
+    );
+    expect(mockUpdateSettings).not.toHaveBeenCalled();
+  });
+
+  test("makes clear when server home sections control the upcoming and merged rows", async () => {
+    mockSettingsOverrides = { home: { sections: [] } };
+    const { getByRole, getByText, getAllByText } = await render(
+      <SettingsTV />,
+      {
+        wrapper: QueryWrapper,
+      },
+    );
+    await fireEvent(
+      getByRole("tab", { name: "home.settings.tv.categories.appearance" }),
+      "focus",
+    );
+
+    expect(
+      getAllByText("home.settings.tv.server_home_sections_hint"),
+    ).toHaveLength(2);
+    await fireEvent.press(
+      getByText("home.settings.appearance.show_upcoming_on_home"),
+    );
+    await fireEvent.press(
+      getByText("home.settings.appearance.merge_next_up_continue_watching"),
+    );
+    expect(mockUpdateSettings).not.toHaveBeenCalled();
+  });
+
+  test("keeps the update check result when switching away from System", async () => {
+    const devFlag = __DEV__;
+    (globalThis as { __DEV__?: boolean }).__DEV__ = false;
+    mockCheckForUpdate.mockResolvedValue({ status: "up-to-date" });
+    try {
+      const { getByRole, getByText, findByText, queryByText } = await render(
+        <SettingsTV />,
+        { wrapper: QueryWrapper },
+      );
+      const system = getByRole("tab", {
+        name: "home.settings.tv.categories.system",
+      });
+      await fireEvent(system, "focus");
+      await fireEvent.press(
+        getByText("home.settings.user_info.check_for_updates"),
+      );
+      await findByText("home.settings.user_info.update_up_to_date");
+
+      await fireEvent(
+        getByRole("tab", { name: "home.settings.tv.categories.account" }),
+        "focus",
+      );
+      expect(
+        queryByText("home.settings.user_info.check_for_updates"),
+      ).toBeNull();
+      await fireEvent(system, "focus");
+
+      expect(
+        getByText("home.settings.user_info.update_up_to_date"),
+      ).toBeTruthy();
+      expect(mockCheckForUpdate).toHaveBeenCalledTimes(1);
+    } finally {
+      (globalThis as { __DEV__?: boolean }).__DEV__ = devFlag;
+    }
+  });
+
   // Swiping across the tvOS tab bar landed on the first settings row. The row
   // rendered with `isFirst` set hasTVPreferredFocus, and a tab root that sets
   // it pulls the focus off the bar as the tab first mounts. The rule is in

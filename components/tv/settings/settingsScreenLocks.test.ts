@@ -8,33 +8,6 @@ import path from "node:path";
  */
 const SCREEN = path.join(__dirname, "../../../app/(auth)/settings.tv.tsx");
 
-/**
- * Settings the plugin can lock whose control on this screen shows no lock yet. They
- * predate this test, so the list may shrink but never grow.
- */
-const WITHOUT_LOCK = [
-  "inactivityTimeout",
-  "mergeNextUpAndContinueWatching",
-  "mpvCacheEnabled",
-  "mpvCacheSeconds",
-  "mpvDemuxerMaxBackBytes",
-  "mpvDemuxerMaxBytes",
-  "mpvVoDriver",
-  "openSubtitlesApiKey",
-  "openSubtitlesEnabled",
-  "preferedLanguage",
-  "showHomeBackdrop",
-  "showSeriesPosterOnEpisode",
-  "showUpcomingOnHome",
-  "subtitlesOnMute",
-  "subtitlesOnMuteAllowRestart",
-  "syncPlayIgnoreWait",
-  "tvThemeMusicEnabled",
-  "tvTypographyScale",
-  "useEpisodeImagesForNextUp",
-  "wikidataAwardsEnabled",
-];
-
 interface Control {
   keys: string[];
   lock?: string;
@@ -72,28 +45,16 @@ describe("the TV settings screen", () => {
   );
 
   it("finds the controls that write a setting", () => {
-    expect(writing.length).toBeGreaterThan(WITHOUT_LOCK.length);
+    expect(writing.length).toBeGreaterThan(20);
   });
 
-  it("shows the lock of every setting it writes, apart from the known ones", () => {
-    const unlocked = writing
-      .flatMap((control) =>
-        control.keys.filter(
-          (key) => !control.lock?.includes(`pluginSettings?.${key}?.locked`),
-        ),
-      )
-      .filter((key) => !WITHOUT_LOCK.includes(key));
-
-    expect(unlocked).toEqual([]);
-  });
-
-  it("keeps no known one that shows its lock by now", () => {
-    const stillUnlocked = new Set(
-      writing
-        .filter((control) => control.lock === undefined)
-        .flatMap((control) => control.keys),
+  it("shows the lock of every setting it writes", () => {
+    const unlocked = writing.flatMap((control) =>
+      control.keys.filter(
+        (key) => !control.lock?.includes(`pluginSettings?.${key}?.locked`),
+      ),
     );
 
-    expect(WITHOUT_LOCK.filter((key) => !stillUnlocked.has(key))).toEqual([]);
+    expect(unlocked).toEqual([]);
   });
 });
