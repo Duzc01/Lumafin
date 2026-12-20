@@ -144,6 +144,17 @@ class ExoPlayerEngineReloadTest {
     }
 
     @Test
+    fun retryingTheSameUrlRebuildsTheDecoderAtTheResumePoint() {
+        engine.load(config)
+        val before = player()
+
+        engine.load(config.copy(startPosition = 56.0, reloadAfterError = true))
+
+        assertNotSame(before, player())
+        assertEquals(56_000L, player().currentPosition)
+    }
+
+    @Test
     fun aFilmReplacesALiveStreamAtTheSameUrl() {
         val live = config.copy(startPosition = 56.0, isLive = true)
         val film = live.copy(isLive = false)

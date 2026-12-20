@@ -41,6 +41,7 @@ import {
   NATIVE_PLAYER_CLOSE_POLL_MS,
   NATIVE_PLAYER_CLOSE_WAIT_MS,
   NEXT_EPISODE_COUNTDOWN_MS,
+  PLAYBACK_RETRY_PROGRESS_SECONDS,
   PROGRESS_REPORT_INTERVAL,
   SUBTITLE_BACKGROUND_PER_SUBTITLE_MS,
 } from "@/constants/Playback";
@@ -64,6 +65,7 @@ import {
   addNativePlayerListener,
   applyNativePlayerSyncPlayCommand,
   cancelNativePlayerSyncPlayCommands,
+  canRetryNativePlayback,
   dismissNativePlayer,
   isNativePlayerModuleAvailable,
   isNativePlayerPresented,
@@ -85,6 +87,8 @@ import {
   nativePlayerShowNotice,
   nativePlayerToggleMute,
   presentNativePlayer,
+  scheduleNativePlaybackRetry,
+  showNativePlaybackError,
   updateNativePlayerChapters,
   updateNativePlayerEpisodeList,
   updateNativePlayerEpisodeSeasons,
@@ -209,6 +213,10 @@ import {
 import { NativeSyncPlayBufferingReporter } from "@/utils/nativePlayer/syncPlayBuffering";
 import { warmUpcomingSubtitles } from "@/utils/nativePlayer/warmUpcomingSubtitles";
 import { hasInitialPlaybackData } from "@/utils/playback/initialPlaybackItem";
+import {
+  createPlaybackRetry,
+  type PlaybackRetryAttempt,
+} from "@/utils/playback/playbackRetry";
 import { generateDeviceProfile } from "@/utils/profiles/native";
 import { seasonLabel } from "@/utils/seasonLabel";
 import {
@@ -259,7 +267,14 @@ const NEXT_EPISODE_COUNTDOWN_SECONDS = NEXT_EPISODE_COUNTDOWN_MS / 1000;
  * direct-player.tsx: everything the event handlers read must live here, not
  * in React state, so a tick already in flight can't observe a stale value.
  */
+type NativePlaybackRetry = {
+  isCurrent: PlaybackRetryAttempt;
+  positionSec: number;
+  autoplay: boolean;
+};
+
 interface NativeSession extends NativePlayerSessionSeed {
+  retry?: NativePlaybackRetry;
   isReady: boolean;
   isBuffering: boolean;
   /** Set when the initial item was a list's partial item; its full answer is fetched after presenting. */
@@ -682,14 +697,22 @@ const NativePlayerProviderInner: React.FC<{
   }, [syncIds, syncPlay.resolveVideos]);
 
   const sessionRef = useRef<NativeSession | null>(null);
+  const playbackRetryRef = useRef<ReturnType<
+    typeof createPlaybackRetry
+  > | null>(null);
+  const cancelPlaybackRetry = useCallback(() => {
+    playbackRetryRef.current?.cancel();
+    playbackRetryRef.current = null;
+  }, []);
   // A measure can end after the provider is gone, its session still in the ref.
   const aliveRef = useRef(true);
   useEffect(() => {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
+      cancelPlaybackRetry();
     };
-  }, []);
+  }, [cancelPlaybackRetry]);
   // Counts the player's hand-offs: only the latest closes or resumes the player.
   const handOffCountRef = useRef(0);
   const reportQueue = useRef(new NativePlaybackReportQueue()).current;
@@ -1029,7 +1052,7 @@ const NativePlayerProviderInner: React.FC<{
         ...buildProgressInfo(session),
         // The stream just resolved; describe the session that is starting
         // (autoplay) instead of "paused at 0:00".
-        IsPaused: syncRef.current.enabled,
+        IsPaused: syncRef.current.enabled || session.retry?.autoplay === false,
         PositionTicks: session.startTicks,
       };
       const playstate = getSessionApi(currentApi);
@@ -1869,6 +1892,7 @@ const NativePlayerProviderInner: React.FC<{
         adaptive?: AdaptiveAuto;
         /** Asked by Auto, not by the user: not worth holding a SyncPlay group. */
         byAuto?: boolean;
+        retry?: NativePlaybackRetry;
       },
     ): Promise<boolean> => {
       const currentSettings = settingsRef.current;
@@ -1883,6 +1907,10 @@ const NativePlayerProviderInner: React.FC<{
         sessionRef.current !== options.over
       ) {
         return true;
+      }
+      if (!options.retry) {
+        if (options.byAuto && playbackRetryRef.current) return false;
+        cancelPlaybackRetry();
       }
       syncBufferingReporter.reset();
       const token = ++playRequestTokenRef.current;
@@ -2057,6 +2085,11 @@ const NativePlayerProviderInner: React.FC<{
         options.adaptive?.swapFailed(Date.now());
         return true;
       }
+      built.config.retryPlaybackErrors = canRetryNativePlayback();
+      if (options.retry) {
+        built.config.isPlaybackRetry = true;
+        built.config.stream.autoplay = options.retry.autoplay;
+      }
       if (syncRef.current.enabled && !req.offline) {
         built.config.syncPlay = nativeSyncStateRef.current || undefined;
         built.config.stream.autoplay = false;
@@ -2072,6 +2105,10 @@ const NativePlayerProviderInner: React.FC<{
 
       const session: NativeSession = {
         ...built.seed,
+        retry: options.retry && {
+          ...options.retry,
+          autoplay: built.config.stream.autoplay !== false,
+        },
         isReady: false,
         isBuffering: true,
         needsFullItem,
@@ -2369,7 +2406,7 @@ const NativePlayerProviderInner: React.FC<{
           // instead of leaving a half-dead session behind.
           releaseLiveStream(session);
           sessionRef.current = previous;
-          void dismissNativePlayer();
+          if (!options.retry) void dismissNativePlayer();
         } else if (outcome === "player-gone") {
           // The player closed while the swap was in flight (a close tap, or
           // the outgoing stream reaching its end) and no onDismiss can be
@@ -2380,6 +2417,7 @@ const NativePlayerProviderInner: React.FC<{
           // against no player and fell back to the JS player.
           releaseLiveStream(session);
           sessionRef.current = null;
+          cancelPlaybackRetry();
           setActiveItem(null);
           setIsActive(false);
           revalidateProgressCache();
@@ -2481,6 +2519,7 @@ const NativePlayerProviderInner: React.FC<{
       hydrateSessionItem,
       queryClient,
       buildNativePlayback,
+      cancelPlaybackRetry,
       i18n.language,
     ],
   );
@@ -2531,6 +2570,7 @@ const NativePlayerProviderInner: React.FC<{
         bitrateValue?: BitrateRequest;
         /** The cap Auto stepped to, keeping Auto. */
         cap?: { value: number | undefined };
+        retry?: NativePlaybackRetry;
       },
     ): Promise<boolean> => {
       const req: PlayRequest = {
@@ -2563,6 +2603,8 @@ const NativePlayerProviderInner: React.FC<{
           adaptive: session.adaptive,
         }),
         byAuto: overrides.cap !== undefined,
+        retry: overrides.retry,
+        isCurrent: overrides.retry?.isCurrent,
       });
     },
     [beginSession],
@@ -2675,6 +2717,7 @@ const NativePlayerProviderInner: React.FC<{
       // lands during them must see no session, or it takes the replace path
       // against a player that is already gone.
       if (sessionRef.current === session) {
+        cancelPlaybackRetry();
         sessionRef.current = null;
         episodeListItemsRef.current.clear();
         currentSeasonEpisodesRef.current.clear();
@@ -2728,6 +2771,7 @@ const NativePlayerProviderInner: React.FC<{
       revalidateProgressCache,
       unlockOrientation,
       holdInactivity,
+      cancelPlaybackRetry,
     ],
   );
 
@@ -3356,6 +3400,14 @@ const NativePlayerProviderInner: React.FC<{
       addNativePlayerListener("onProgress", (payload) => {
         const session = sessionRef.current;
         if (!session || session.awaitingLoad) return;
+        if (playbackRetryRef.current && !session.retry?.isCurrent()) return;
+        if (
+          session.retry?.isCurrent() &&
+          !payload.trackingOnly &&
+          payload.position >=
+            session.retry.positionSec + PLAYBACK_RETRY_PROGRESS_SECONDS
+        )
+          cancelPlaybackRetry();
         if (payload.duration > 0) {
           session.durationSec = payload.duration;
         }
@@ -3398,6 +3450,14 @@ const NativePlayerProviderInner: React.FC<{
       addNativePlayerListener("onPlaybackStateChange", (payload) => {
         const session = sessionRef.current;
         if (!session || session.awaitingLoad) return;
+        if (playbackRetryRef.current && !session.retry?.isCurrent()) return;
+        if (
+          payload.isReadyToSeek &&
+          session.retry?.isCurrent() &&
+          !session.retry.autoplay
+        ) {
+          cancelPlaybackRetry();
+        }
         if (typeof payload.isReadyToSeek === "boolean") {
           session.isReady = payload.isReadyToSeek;
         }
@@ -3813,6 +3873,42 @@ const NativePlayerProviderInner: React.FC<{
           offline: session?.offline,
           itemType: session?.item?.Type,
         });
+        const recovery = payload.recovery;
+        if (
+          !session?.item.Id ||
+          !recovery ||
+          (recovery.itemId && recovery.itemId !== session.item.Id)
+        )
+          return;
+        if (playbackRetryRef.current) {
+          if (session.retry?.isCurrent()) playbackRetryRef.current.fail();
+          return;
+        }
+        const positionSec = isLiveTvItem(session.item)
+          ? 0
+          : Number.isFinite(recovery.positionSec) && recovery.positionSec > 0
+            ? recovery.positionSec
+            : session.positionMs / 1000;
+        session.positionMs = positionSec * 1000;
+        const itemId = session.item.Id;
+        const retry = createPlaybackRetry(
+          (isCurrent) => {
+            const current = sessionRef.current;
+            if (current?.item.Id !== itemId) return Promise.resolve(false);
+            return replaceStream(current, {
+              positionTicks: msToTicks(positionSec * 1000),
+              retry: { isCurrent, positionSec, autoplay: recovery.autoplay },
+            });
+          },
+          () => {
+            if (sessionRef.current?.item.Id !== itemId) return;
+            holdInactivity(false);
+            void showNativePlaybackError(payload.error).catch(() => {});
+          },
+          scheduleNativePlaybackRetry,
+        );
+        playbackRetryRef.current = retry;
+        retry.fail();
       }),
 
       addNativePlayerListener("onPlaybackEnded", (payload) => {
@@ -3822,6 +3918,8 @@ const NativePlayerProviderInner: React.FC<{
         // survive intact for the teardown of a session whose own onLoad has
         // not arrived (resolveTeardownReport).
         if (!session || session.awaitingLoad) return;
+        if (playbackRetryRef.current && !session.retry?.isCurrent()) return;
+        cancelPlaybackRetry();
         session.positionMs = payload.positionSec * 1000;
         session.cachedToEnd = true;
         if (
@@ -3853,7 +3951,10 @@ const NativePlayerProviderInner: React.FC<{
         // Closing the player is not leaving the group: only Leave is.
         if (syncRef.current.enabled && payload.reason !== "programmatic")
           void syncRef.current.stopWatching().catch(() => {});
-        void teardownSession(session, payload.positionSec);
+        void teardownSession(
+          session,
+          playbackRetryRef.current ? undefined : payload.positionSec,
+        );
       }),
       // The output sheet handed the video off: the receiver gets the item where the player paused, then the player
       // closes and the receiver's controls open, or it says why and plays on.
@@ -4085,6 +4186,7 @@ const NativePlayerProviderInner: React.FC<{
     mapEpisodeListItems,
     replaceStream,
     teardownSession,
+    cancelPlaybackRetry,
     downloadUtils,
     updateSettings,
     lockOrientation,

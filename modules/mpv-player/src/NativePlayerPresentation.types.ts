@@ -248,6 +248,7 @@ export type NativePlayerStrings = Partial<
     | "technicalInfo"
     | "hideTechnicalInfo"
     | "playbackError"
+    | "ok"
     | "close"
     | "reset"
     | "off"
@@ -426,6 +427,8 @@ export type NativePlayerSyncPlayAction = {
 };
 
 export type NativePlayerConfig = {
+  retryPlaybackErrors?: boolean;
+  isPlaybackRetry?: boolean;
   stream: NativePlayerStreamConfig;
   metadata?: NativePlayerMetadata;
   /**
@@ -519,7 +522,10 @@ export type NativePlayerEvents = {
   }) => void;
   onProgress: (payload: NativePlayerProgressPayload) => void;
   onPlaybackStateChange: (payload: NativePlayerStateChangePayload) => void;
-  onError: (payload: { error: string }) => void;
+  onError: (payload: {
+    error: string;
+    recovery?: { itemId?: string; positionSec: number; autoplay: boolean };
+  }) => void;
   /**
    * Fired after embedded track enumeration AND again after each external
    * sub-add — re-run the subtitle identity resolution on every fire.

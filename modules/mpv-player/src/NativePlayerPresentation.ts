@@ -1,4 +1,5 @@
 import type { EventSubscription } from "expo-modules-core";
+import type { PlaybackRetrySchedule } from "@/utils/playback/playbackRetry";
 import type {
   AudioTrack,
   SubtitleTrack,
@@ -26,6 +27,31 @@ export const isNativePlayerModuleAvailable = (): boolean =>
 
 export const isNativePlayerSyncPlayAvailable = (): boolean =>
   typeof NativePlayerNativeModule?.applySyncPlayCommand === "function";
+
+export const canRetryNativePlayback = (): boolean =>
+  typeof NativePlayerNativeModule?.waitForPlaybackRetry === "function" &&
+  typeof NativePlayerNativeModule?.showPlaybackError === "function";
+
+// On Android phones the dedicated player Activity pauses the React host's
+// timers even when it is on screen. Wait on the native player instead.
+export const scheduleNativePlaybackRetry: PlaybackRetrySchedule = (
+  run,
+  delayMs,
+) => {
+  let pending = true;
+  void NativePlayerNativeModule?.waitForPlaybackRetry(delayMs).then(
+    (ready) => {
+      if (ready && pending) run();
+    },
+    () => {},
+  );
+  return () => {
+    pending = false;
+  };
+};
+
+export const showNativePlaybackError = (error: string): Promise<void> =>
+  NativePlayerNativeModule?.showPlaybackError(error) ?? Promise.resolve();
 
 export const updateNativePlayerSyncPlay = (
   state: NativePlayerSyncPlayState | null,

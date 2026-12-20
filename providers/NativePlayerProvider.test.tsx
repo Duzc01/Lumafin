@@ -80,6 +80,12 @@ jest.mock("@/modules/mpv-player", () => {
   return {
     isNativePlayerModuleAvailable: () => true,
     isNativePlayerSyncPlayAvailable: () => false,
+    canRetryNativePlayback: () => true,
+    showNativePlaybackError: jest.fn(done),
+    scheduleNativePlaybackRetry: (run: () => void, delay: number) => {
+      const timer = setTimeout(run, delay);
+      return () => clearTimeout(timer);
+    },
     isNativePlayerPresented: () => mockNative.session !== null,
     addNativePlayerListener: (event: string, listener: MockListener) => {
       const listeners = mockNative.listeners.get(event) ?? new Set();
@@ -170,7 +176,7 @@ const mockNegotiation = {
   count: 0,
   /** What each build was asked for, in order. */
   params: [] as Array<{
-    req: { subtitleIndex?: number };
+    req: { subtitleIndex?: number; playbackPositionTicks?: number };
     item?: object;
     maxStreamingBitrate?: { value?: number };
     linkInUse?: boolean;
@@ -244,6 +250,7 @@ jest.mock("@/utils/nativePlayer/buildNativePlayerConfig", () => ({
       bitrateValue?: number | string;
       mediaSourceId?: string;
       subtitleIndex?: number;
+      playbackPositionTicks?: number;
     };
     item?: object;
     maxStreamingBitrate?: { value?: number };
@@ -320,7 +327,7 @@ jest.mock("@/utils/nativePlayer/buildNativePlayerConfig", () => ({
               ? req.bitrateValue
               : 12_000_000,
         subtitleIndex: mockSeed.subtitleIndex,
-        startTicks: 0,
+        startTicks: req.playbackPositionTicks ?? 0,
         playMethod: "DirectPlay",
         subtitleDelivery: { remoteUrls: mockDeliveryPlan.remoteUrls },
       },
@@ -592,6 +599,7 @@ const nativePlayerMock = jest.requireMock("@/modules/mpv-player") as {
   nativePlayerDisableSubtitles: jest.Mock;
   nativePlayerGetSubtitleTracks: jest.Mock;
   nativePlayerSeekTo: jest.Mock;
+  showNativePlaybackError: jest.Mock;
   updateNativePlayerChapters: jest.Mock;
   updateNativePlayerEpisodeList: jest.Mock;
   updateNativePlayerEpisodeSeasons: jest.Mock;
@@ -750,6 +758,7 @@ beforeEach(() => {
   nativePlayerMock.nativePlayerAddExternalSubtitle.mockClear();
   nativePlayerMock.nativePlayerDisableSubtitles.mockClear();
   nativePlayerMock.nativePlayerGetSubtitleTracks.mockReset();
+  nativePlayerMock.showNativePlaybackError.mockClear();
   nativePlayerMock.nativePlayerGetSubtitleTracks.mockResolvedValue([]);
   nativePlayerMock.updateNativePlayerChapters.mockClear();
   nativePlayerMock.updateNativePlayerEpisodeList.mockClear();
@@ -780,6 +789,78 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.restoreAllMocks();
+});
+
+describe("native playback recovery", () => {
+  afterEach(() => jest.useRealTimers());
+  const failNativePlayback = () =>
+    act(async () => {
+      mockNative.emit("onError", {
+        error: "decoder lost its video output",
+        recovery: { itemId: "item-1", positionSec: 1200, autoplay: true },
+      });
+    });
+  const wait = (ms: number) =>
+    act(async () => {
+      await jest.advanceTimersByTimeAsync(ms);
+    });
+
+  test("reloads from the decoder's last position and clears the retry sequence once playback advances", async () => {
+    await mount();
+    await open("item-1");
+    const loadsBeforeError = mockNative.loaded.length;
+    jest.useFakeTimers();
+
+    await failNativePlayback();
+    await failNativePlayback();
+    expect(nativePlayerMock.showNativePlaybackError).not.toHaveBeenCalled();
+    await wait(500);
+    expect(mockNegotiation.params.at(-1)?.req.playbackPositionTicks).toBe(
+      12_000_000_000,
+    );
+    await act(async () => {
+      mockNative.emit("onLoad", { url: mockNative.loaded.at(-1)! });
+      mockNative.emit("onProgress", {
+        position: 1201,
+        duration: 3600,
+        cacheSeconds: 4,
+        progress: 1201 / 3600,
+      });
+    });
+    await wait(20_000);
+    expect(mockNative.loaded).toHaveLength(loadsBeforeError + 1);
+    expect(nativePlayerMock.showNativePlaybackError).not.toHaveBeenCalled();
+  });
+
+  test("keeps the native screen open through all three retries and shows their failure only once", async () => {
+    await mount();
+    await open("item-1");
+    jest.useFakeTimers();
+    mockNegotiation.failing.add("item-1");
+
+    await failNativePlayback();
+    await wait(1500);
+    expect(nativePlayerMock.showNativePlaybackError).not.toHaveBeenCalled();
+    await wait(2000);
+    expect(mockNegotiation.params).toHaveLength(4);
+    expect(nativePlayerMock.showNativePlaybackError).toHaveBeenCalledTimes(1);
+    await failNativePlayback();
+    expect(mockNative.session).not.toBeNull();
+    expect(nativePlayerMock.showNativePlaybackError).toHaveBeenCalledTimes(1);
+  });
+
+  test("stops pending retries if the user leaves the native screen", async () => {
+    await mount();
+    await open("item-1");
+    jest.useFakeTimers();
+
+    await failNativePlayback();
+    await startClosing();
+    finishClosing();
+    await wait(25_000);
+    expect(mockNegotiation.params).toHaveLength(1);
+    expect(nativePlayerMock.showNativePlaybackError).not.toHaveBeenCalled();
+  });
 });
 
 test("a prepared request opens the player without negotiating again", async () => {

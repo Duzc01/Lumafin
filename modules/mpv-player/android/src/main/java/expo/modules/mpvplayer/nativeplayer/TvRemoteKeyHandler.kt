@@ -5,7 +5,7 @@ import kotlin.math.min
 
 class TvRemoteKeyHandler(
     private val viewModel: PlayerViewModel,
-    private val onExitRequested: () -> Unit
+    private val onErrorConfirmed: () -> Unit
 ) {
     /**
      * A skip key. A live stream has nowhere to skip to: the key brings the
@@ -33,6 +33,16 @@ class TvRemoteKeyHandler(
         val action = event.action
         val repeatCount = event.repeatCount
         val zone = deriveTvFocusZone(viewModel)
+
+        // The error closes even if focus has not reached its confirmation button yet.
+        if (zone == TvFocusZone.ERROR) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                    if (action == KeyEvent.ACTION_UP && repeatCount == 0) onErrorConfirmed()
+                }
+            }
+            return true
+        }
 
         // 1. Back Key: Cascade
         if (keyCode == KeyEvent.KEYCODE_BACK) {
@@ -66,9 +76,6 @@ class TvRemoteKeyHandler(
                     }
                     viewModel.seekFeedbackVisible -> {
                         viewModel.hideSeekFeedback()
-                    }
-                    viewModel.errorMessage != null -> {
-                        onExitRequested()
                     }
                     else -> {
                         viewModel.requestExitConfirmation()

@@ -13,14 +13,14 @@ import {
   waitFor,
 } from "@testing-library/react-native";
 import i18next from "i18next";
-import { StyleSheet } from "react-native";
+import { Alert, AppState, StyleSheet } from "react-native";
 import DirectPlayerPage from "@/app/(auth)/player/direct-player";
 import { useVideoContext as mockUseVideoContext } from "@/components/video-player/controls/contexts/VideoContext";
 import type { Track } from "@/components/video-player/controls/types";
 import type { MpvPlayerViewProps, MpvSubtitleTrack } from "@/modules";
 import { CACHE, fakeFiles } from "@/test-utils/fileSystem";
 import type { makeApi } from "@/test-utils/jellyfinApi";
-import { stubReactNative } from "@/test-utils/reactNative";
+import { emitAppState, stubReactNative } from "@/test-utils/reactNative";
 import {
   holdSharedValueWrites,
   releaseSharedValueWrites,
@@ -65,6 +65,7 @@ const mockRouter = {
   setParams: jest.fn(),
   replace: jest.fn(),
   back: jest.fn(),
+  canGoBack: jest.fn(() => true),
 };
 const mockReportProgress = jest.fn(async (_info: unknown) => {});
 const mockPlayer = {
@@ -573,6 +574,89 @@ describe("direct player stop report", () => {
     screen.unmount();
     await waitFor(() => expect(stopReports()).toHaveLength(sessions));
     jest.restoreAllMocks();
+  });
+
+  describe.each([true, false])("playback recovery with TV=%s", (isTV) => {
+    const appStateProperty = Object.getOwnPropertyDescriptor(
+      AppState,
+      "currentState",
+    );
+    beforeEach(() => {
+      stubReactNative({ isTV, OS: isTV ? "android" : "ios" });
+      mockRouter.back.mockClear();
+      mockAskedStartTicks.length = 0;
+    });
+    afterEach(() => {
+      if (appStateProperty)
+        Object.defineProperty(AppState, "currentState", appStateProperty);
+      jest.useRealTimers();
+      stubReactNative();
+    });
+
+    const fail = async (props = mockPlayerProps) => {
+      await act(async () => {
+        props?.onError?.({
+          nativeEvent: { error: "Stream lost" },
+        } as Parameters<NonNullable<MpvPlayerViewProps["onError"]>>[0]);
+      });
+    };
+    const wait = (ms: number) =>
+      act(async () => {
+        await jest.advanceTimersByTimeAsync(ms);
+      });
+
+    test("opens a fresh stream at the last playback position without an alert", async () => {
+      const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+      await openPlayer();
+      await announcePlaying();
+      await tick(1200);
+      jest.useFakeTimers();
+      const outgoing = mockPlayerProps;
+
+      await fail();
+      await fail(outgoing);
+      expect(alert).not.toHaveBeenCalled();
+      await wait(500);
+      expect(mockAskedStartTicks).toEqual([RESUME_TICKS, 12_000_000_000]);
+      expect(mockPlayerProps?.source?.startPosition).toBe(1200);
+      await fail(outgoing);
+      await tick(1201);
+      await wait(20_000);
+      expect(mockAskedStartTicks).toHaveLength(2);
+      expect(alert).not.toHaveBeenCalled();
+    });
+
+    test("shows one alert after the third retry and confirmation leaves the screen", async () => {
+      const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+      await openPlayer();
+      jest.useFakeTimers();
+
+      for (const delay of [500, 1000, 2000]) {
+        await fail();
+        expect(alert).not.toHaveBeenCalled();
+        await wait(delay);
+      }
+      expect(mockAskedStartTicks).toHaveLength(4);
+      if (isTV) {
+        Object.defineProperty(AppState, "currentState", {
+          value: "background",
+          configurable: true,
+        });
+      }
+      await fail();
+      if (isTV) {
+        expect(alert).not.toHaveBeenCalled();
+        await act(async () => emitAppState("active"));
+      }
+      expect(alert).toHaveBeenCalledTimes(1);
+      expect(mockRouter.back).not.toHaveBeenCalled();
+      const confirm = alert.mock.calls[0][2]?.[0]?.onPress;
+      await act(async () => {
+        confirm?.();
+        confirm?.();
+      });
+      expect(mockRouter.back).toHaveBeenCalledTimes(1);
+    });
   });
 
   // Jellyfin clears the resume point of an item stopped below its minimum

@@ -757,7 +757,7 @@ struct PlayerControlsRootView: View {
 				Button {
 					viewModel.dismissError()
 				} label: {
-					Text(viewModel.str("close", "Close"))
+					Text(viewModel.str("ok", "OK"))
 						.font(.headline)
 						.padding(.horizontal, 28)
 						.padding(.vertical, 10)

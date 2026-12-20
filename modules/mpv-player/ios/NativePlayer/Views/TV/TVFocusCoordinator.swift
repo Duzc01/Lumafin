@@ -25,6 +25,7 @@ enum TVFocusZone: Hashable {
 	case subtitleSearch
 	case syncPlay
 	case stillWatching
+	case error
 }
 
 /// Published hand-off from the coordinator to the SwiftUI layer that just

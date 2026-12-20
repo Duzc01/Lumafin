@@ -38,6 +38,8 @@ export declare class NativePlayerModuleType extends NativeModule<NativePlayerEve
   /** The lines of the remote screen's technical info panel; nothing when no remote screen is up. */
   updateRemoteTechnicalInfo(lines: RemoteTechnicalLine[]): Promise<void>;
   load(config: NativePlayerConfig): Promise<void>;
+  waitForPlaybackRetry(delayMs: number): Promise<boolean>;
+  showPlaybackError(error: string): Promise<void>;
   dismiss(): Promise<void>;
   isPresented(): boolean;
   updateSegments(segments: NativePlayerSegment[]): Promise<void>;

@@ -36,6 +36,8 @@ final class PlayerViewModel: NSObject, ObservableObject {
 	/// do nothing. Picture in picture is a rendering matter too: a remote engine
 	/// reads as never in it.
 	private var rendering: RenderingEngine? { engine as? RenderingEngine }
+	private var retryPlaybackErrors = false
+	private var isRecoveringPlayback = false
 
 	/// What the chrome offers for the engine it holds, taken when the engine is set or JS allows
 	/// Cast, as on Android, not at every SwiftUI read: the PiP button needs a screen that can
@@ -645,6 +647,7 @@ final class PlayerViewModel: NSObject, ObservableObject {
 	}
 
 	func apply(config: PlayerPresentConfigRecord) {
+		retryPlaybackErrors = config.retryPlaybackErrors
 		syncPlayExpectsPlaying = false
 		isLive = config.stream.isLive
 		// The sticky countdown cancel survives same-item swaps (track/bitrate
@@ -762,6 +765,7 @@ final class PlayerViewModel: NSObject, ObservableObject {
 	/// Reset transient state before an in-place stream swap (re-negotiation
 	/// or episode change) — the view controller stays presented.
 	func prepareForReload() {
+		isRecoveringPlayback = false
 		cancelSyncPlayCommands()
 		pendingSeekTarget = nil
 		// Drop before the swap: startStream rewrites the engine speed from the
@@ -2232,6 +2236,24 @@ extension PlayerViewModel: PlayerEngineDelegate {
 	}
 
 	func engine(_ engine: TransportEngine, didFailWithError message: String) {
+		guard !isTearingDown, !isRecoveringPlayback else { return }
+		if retryPlaybackErrors, rendering != nil {
+			let wasPlaying = engine.intendedPlayState
+			isRecoveringPlayback = true
+			isPlaying = false
+			isReadyToSeek = false
+			isBuffering = true
+			updateDisplayLinkState()
+			var recovery: [String: Any] = ["positionSec": position, "autoplay": wasPlaying]
+			if let itemId = metadata?.itemId { recovery["itemId"] = itemId }
+			emit?("onError", ["error": message, "recovery": recovery])
+			return
+		}
+		showPlaybackError(message)
+		emit?("onError", ["error": message])
+	}
+
+	func showPlaybackError(_ message: String) {
 		guard !isTearingDown else { return }
 		// Same keep-awake hole as the still-watching card: the error overlay
 		// waits for a tap that may never come, and mpv doesn't reliably flip
@@ -2239,9 +2261,10 @@ extension PlayerViewModel: PlayerEngineDelegate {
 		isPlaying = false
 		updateDisplayLinkState()
 		errorMessage = message
+		isBuffering = false
+		if rendering != nil { engine?.pause() }
 		showControls()
 		autoHideTask?.cancel()
-		emit?("onError", ["error": message])
 	}
 
 	func engine(_ engine: TransportEngine, didDetectHDRMode mode: HDRMode, fps: Double) {
@@ -2250,7 +2273,7 @@ extension PlayerViewModel: PlayerEngineDelegate {
 	}
 
 	func engineDidReachEnd(_ engine: TransportEngine) {
-		guard !isTearingDown, !isSwitchingItem else { return }
+		guard !isTearingDown, !isSwitchingItem, !isRecoveringPlayback, errorMessage == nil else { return }
 		if isSyncPlayActive {
 			// mpv still counts as playing at the end of the file. Without the
 			// pause the button shows Play while a press sends the group Pause.

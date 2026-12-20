@@ -90,6 +90,9 @@ class PlayerViewModel : PlayerEngine.Delegate {
     /** Keep the picture in picture parameters in sync with the displayed picture. */
     var onVideoGeometrySync: (() -> Unit)? = null
     var isTvChrome: Boolean = false
+    private var retryPlaybackErrors = false
+    var isRecoveringPlayback = false
+        private set
 
     /**
      * False when the chrome decodes through the Media3 engine: the UI hides
@@ -547,6 +550,7 @@ class PlayerViewModel : PlayerEngine.Delegate {
     }
 
     fun apply(config: PlayerPresentConfigRecord) {
+        retryPlaybackErrors = config.retryPlaybackErrors
         // Before the group: a change of group syncs the play state, and the picture in picture
         // window's buttons read the stream's seek on that sync.
         isLive = config.stream.isLive
@@ -656,6 +660,7 @@ class PlayerViewModel : PlayerEngine.Delegate {
     }
 
     fun prepareForReload() {
+        isRecoveringPlayback = false
         cancelSyncPlayCommands()
         pendingSeekReport.reset()
         isHoldSpeedActive = false
@@ -1933,11 +1938,39 @@ class PlayerViewModel : PlayerEngine.Delegate {
     }
 
     override fun onError(message: String) {
+        if (isTearingDown || isRecoveringPlayback) return
+        if (retryPlaybackErrors && rendering != null) {
+            val wasPlaying = engine?.isPausedState == false
+            isRecoveringPlayback = true
+            isPlaying = false
+            isReadyToSeek = false
+            isBuffering = true
+            onPlaybackStateSync?.invoke()
+            emit?.invoke("onError", mapOf(
+                "error" to message,
+                "recovery" to mapOf(
+                    "itemId" to metadata?.itemId,
+                    "positionSec" to authoritativePosition,
+                    "autoplay" to wasPlaying,
+                ),
+            ))
+            return
+        }
+        showPlaybackError(message)
+        emit?.invoke("onError", mapOf("error" to message))
+    }
+
+    fun showPlaybackError(message: String) {
         if (isTearingDown) return
         errorMessage = message
+        isBuffering = false
+        if (rendering != null) {
+            engine?.pause()
+            isPlaying = false
+        }
         showControls()
         autoHideJob?.cancel()
-        emit?.invoke("onError", mapOf("error" to message))
+        onPlaybackStateSync?.invoke()
     }
 
     override fun onVideoDimensionsChanged(width: Int, height: Int) {
@@ -1964,7 +1997,7 @@ class PlayerViewModel : PlayerEngine.Delegate {
     }
 
     override fun onPlaybackEnded() {
-        if (isTearingDown || isSwitchingItem) return
+        if (isTearingDown || isSwitchingItem || isRecoveringPlayback || errorMessage != null) return
         if (syncPlayActive) {
             syncPlayAction("ended")
             return

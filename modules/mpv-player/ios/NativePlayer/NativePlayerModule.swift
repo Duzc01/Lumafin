@@ -211,6 +211,20 @@ public class NativePlayerModule: Module {
 			promise.resolve()
 		}.runOnQueue(.main)
 
+		AsyncFunction("waitForPlaybackRetry") { (delayMs: Double, promise: Promise) in
+			guard let player = self.session else {
+				promise.resolve(false)
+				return
+			}
+			DispatchQueue.main.asyncAfter(deadline: .now() + delayMs / 1000) { [weak self, weak player] in
+				promise.resolve(player != nil && self?.session === player)
+			}
+		}.runOnQueue(.main)
+
+		AsyncFunction("showPlaybackError") { (error: String) in
+			self.session?.viewModel.showPlaybackError(error)
+		}.runOnQueue(.main)
+
 		AsyncFunction("dismiss") { (promise: Promise) in
 			guard let presented = self.presented else {
 				// Already gone — dismissal must be idempotent for the JS side.

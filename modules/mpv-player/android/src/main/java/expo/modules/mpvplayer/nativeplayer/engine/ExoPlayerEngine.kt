@@ -384,7 +384,7 @@ class ExoPlayerEngine(private val context: Context) : PlayerEngine {
         // pass force=true — they reload the SAME url/loop on purpose, and the
         // guard would silently no-op them (the player is still non-null after
         // an error; STATE_IDLE just means the pipeline needs prepare() again).
-        if (!force && isRunning(config)) return
+        if (!force && !config.reloadAfterError && isRunning(config)) return
 
         Log.i(
             TAG,

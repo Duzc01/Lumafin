@@ -174,12 +174,12 @@ struct TVStillWatchingLayerView: View {
 	}
 }
 
-/// Playback-error layer. Display-only (no Close button on TV — Menu owns
-/// dismissal via the VC recognizer) and stacked above everything, matching
-/// its old last-in-ZStack position.
+/// Playback-error layer, with the remote initially on its confirmation.
 @available(tvOS 26.0, *)
 struct TVErrorLayerView: View {
 	@ObservedObject var viewModel: PlayerViewModel
+	let focusCoordinator: TVFocusCoordinator
+	@FocusState private var confirmFocused: Bool
 
 	var body: some View {
 		ZStack {
@@ -196,10 +196,13 @@ struct TVErrorLayerView: View {
 						.foregroundStyle(.white.opacity(0.8))
 						.multilineTextAlignment(.center)
 						.lineLimit(4)
+					Button(viewModel.str("ok", "OK")) { viewModel.dismissError() }
+						.focused($confirmFocused)
 				}
 				.padding(48)
 				.frame(maxWidth: 720)
 				.background(.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 24))
+				.tvFocusZone(.error, coordinator: focusCoordinator) { confirmFocused = true }
 			}
 		}
 		.frame(maxWidth: .infinity, maxHeight: .infinity)

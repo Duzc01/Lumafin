@@ -14,14 +14,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Button
 import androidx.tv.material3.Text
 import expo.modules.mpvplayer.nativeplayer.PlayerViewModel
 
@@ -31,6 +36,8 @@ fun TvErrorOverlay(
     modifier: Modifier = Modifier
 ) {
     val message = viewModel.errorMessage ?: return
+    val confirmFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { confirmFocus.requestFocus() }
 
     Box(
         modifier = modifier
@@ -71,6 +78,14 @@ fun TvErrorOverlay(
                 textAlign = TextAlign.Center,
                 lineHeight = 24.sp
             )
+
+            Spacer(modifier = Modifier.height(24.dp))
+            Button(
+                onClick = viewModel::dismissError,
+                modifier = Modifier.focusRequester(confirmFocus)
+            ) {
+                Text(viewModel.str("ok", "OK"))
+            }
         }
     }
 }

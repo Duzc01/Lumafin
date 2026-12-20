@@ -29,6 +29,8 @@ data class VideoLoadConfig(
     val contentFrameRate: Double? = null,
     /** A Live TV channel: the stream starts where it is, no seek to its start. */
     val isLive: Boolean = false,
+    /** A new negotiation after a failure may return the same direct-play URL. */
+    val reloadAfterError: Boolean = false,
 )
 
 /**

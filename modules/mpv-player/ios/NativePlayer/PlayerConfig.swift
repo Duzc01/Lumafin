@@ -249,6 +249,8 @@ struct SyncPlayCommandRecord: Record {
 }
 
 struct PlayerPresentConfigRecord: Record {
+	@Field var retryPlaybackErrors: Bool = false
+	@Field var isPlaybackRetry: Bool = false
 	@Field var syncPlay: SyncPlayStateRecord?
 	@Field var stream: StreamConfigRecord = StreamConfigRecord()
 	@Field var metadata: MetadataRecord?

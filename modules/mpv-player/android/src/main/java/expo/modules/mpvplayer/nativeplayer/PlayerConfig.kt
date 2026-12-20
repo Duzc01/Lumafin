@@ -204,6 +204,8 @@ class UIOptionsRecord : Record {
 }
 
 class PlayerPresentConfigRecord : Record {
+    @Field var retryPlaybackErrors: Boolean = false
+    @Field var isPlaybackRetry: Boolean = false
     @Field var stream: StreamConfigRecord = StreamConfigRecord()
     @Field var metadata: MetadataRecord? = null
     /** Custom proxy auth headers for thumbnails the player loads itself. */

@@ -224,6 +224,16 @@ class NativePlayerModule : Module() {
             promise.resolve(null)
         }
 
+        AsyncFunction("waitForPlaybackRetry") { delayMs: Int, promise: Promise ->
+            val player = this@NativePlayerModule.session
+            if (player == null) promise.resolve(false)
+            else player.waitForPlaybackRetry(delayMs.toLong()) { promise.resolve(it) }
+        }.runOnQueue(Queues.MAIN)
+
+        AsyncFunction("showPlaybackError") { error: String ->
+            this@NativePlayerModule.session?.viewModel?.showPlaybackError(error)
+        }.runOnQueue(Queues.MAIN)
+
         AsyncFunction("dismiss") { promise: Promise ->
             val s = this@NativePlayerModule.presented
             if (s == null) {

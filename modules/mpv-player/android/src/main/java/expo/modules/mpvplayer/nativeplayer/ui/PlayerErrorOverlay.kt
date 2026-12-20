@@ -98,7 +98,7 @@ fun PlayerErrorOverlay(
                 contentPadding = PaddingValues(horizontal = 28.dp, vertical = 10.dp)
             ) {
                 Text(
-                    text = viewModel.str("close", "Close"),
+                    text = viewModel.str("ok", "OK"),
                     fontSize = 17.sp,
                     fontWeight = FontWeight.SemiBold
                 )

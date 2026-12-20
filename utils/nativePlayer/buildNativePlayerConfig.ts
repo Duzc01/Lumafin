@@ -160,6 +160,7 @@ export const buildNativePlayerStrings = (
   technicalInfo: t("player.menu.show_technical_info"),
   hideTechnicalInfo: t("player.menu.hide_technical_info"),
   playbackError: t("player.error"),
+  ok: t("common.ok"),
   close: t("common.close"),
   reset: t("library.filters.reset"),
   off: t("common.none"),

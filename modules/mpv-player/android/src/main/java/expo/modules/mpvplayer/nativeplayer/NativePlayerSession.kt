@@ -144,6 +144,23 @@ class NativePlayerSession(
 
     /** Between the host activity's onStop and its next onStart. */
     private var hostActivityStopped = false
+    private val playbackRetryWaiters = mutableListOf<(Boolean) -> Unit>()
+
+    fun waitForPlaybackRetry(delayMs: Long, complete: (Boolean) -> Unit) {
+        mainHandler.postDelayed({
+            when {
+                isDismissing -> complete(false)
+                hostActivityStopped -> playbackRetryWaiters.add(complete)
+                else -> complete(true)
+            }
+        }, delayMs)
+    }
+
+    private fun finishPlaybackRetryWaits(ready: Boolean) {
+        val waiters = playbackRetryWaiters.toList()
+        playbackRetryWaiters.clear()
+        waiters.forEach { it(ready) }
+    }
 
     // Refresh-rate matching: the mode we switched the window to, and the
     // window attribute that was there before, so dismiss hands the display
@@ -465,7 +482,7 @@ class NativePlayerSession(
         dedicated: Boolean,
     ) {
         val container = if (isTv) {
-            val keyHandler = TvRemoteKeyHandler(viewModel, onExitRequested = { dismiss("closeButton") })
+            val keyHandler = TvRemoteKeyHandler(viewModel, onErrorConfirmed = viewModel::dismissError)
             TvOverlayContainer(activity, keyHandler).apply {
                 layoutParams = FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -667,6 +684,7 @@ class NativePlayerSession(
     private fun runResumeRecovery() {
         if (!rendererStarted) return
         if (viewModel.isPipActive) return
+        if (viewModel.isRecoveringPlayback || viewModel.errorMessage != null) return
         val surface = surfaceView?.holder?.surface?.takeIf { it.isValid }
         val videoBroken = rendering?.isVideoOutputBroken() ?: false
         val playing = viewModel.isPlaying
@@ -699,6 +717,7 @@ class NativePlayerSession(
             override fun onActivityResumed(activity: Activity) {
                 if (activity !== hostActivity) return
                 ImmersiveModeController.reapply(activity)
+                finishPlaybackRetryWaits(!isDismissing)
                 if (!rendererStarted) return
                 // Post past the resume/surfaceCreated race so the holder has a
                 // valid surface, then check pipeline health.
@@ -755,6 +774,7 @@ class NativePlayerSession(
 
     private fun unregisterLifecycleCallbacks() {
         mainHandler.removeCallbacks(recoverResumeRunnable)
+        finishPlaybackRetryWaits(false)
         if (!lifecycleRegistered) return
         val app = hostActivity?.applicationContext as? android.app.Application
         lifecycleCallbacks?.let { app?.unregisterActivityLifecycleCallbacks(it) }
@@ -998,7 +1018,7 @@ class NativePlayerSession(
             matchContentFrameRate(contentFrameRate)
         }
 
-        engine?.load(loadConfig)
+        engine?.load(loadConfig.copy(reloadAfterError = config.isPlaybackRetry))
 
         // mpv's pause property is global and survives loadfile, and keep-open=
         // always leaves it paused at EOF — so a swap into the next episode

@@ -9,6 +9,15 @@ import { MAX_BITRATE_KEY } from "@/constants/Bitrate";
  */
 export const PROGRESS_REPORT_INTERVAL = 10_000;
 
+/** Wait before each new stream request, giving the connection time to recover. */
+export const PLAYBACK_RETRY_DELAYS_MS = [500, 1000, 2000] as const;
+
+/** A replacement stream may neither become playable nor report an error. */
+export const PLAYBACK_RETRY_TIMEOUT_MS = 20_000;
+
+/** A running stream has to advance beyond its initial, possibly seeded position. */
+export const PLAYBACK_RETRY_PROGRESS_SECONDS = 0.5;
+
 /**
  * Most items one Play All or Shuffle on a library page may queue. Every queued
  * item carries its media sources, which the players read to pick the audio

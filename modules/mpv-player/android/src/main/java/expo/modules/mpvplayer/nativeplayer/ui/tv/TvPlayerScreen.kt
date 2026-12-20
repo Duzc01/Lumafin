@@ -203,7 +203,7 @@ fun TvPlayerScreen(
             TvErrorOverlay(viewModel = viewModel)
         }
 
-        if (viewModel.showSyncPlayQueue) TvSyncPlayPanel(viewModel = viewModel)
+        if (viewModel.showSyncPlayQueue && viewModel.errorMessage == null) TvSyncPlayPanel(viewModel = viewModel)
     }
 }
 

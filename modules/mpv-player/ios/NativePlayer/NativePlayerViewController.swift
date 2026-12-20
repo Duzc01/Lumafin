@@ -200,7 +200,9 @@ final class NativePlayerViewController: UIViewController {
 					TVStillWatchingLayerView(
 						viewModel: viewModel, focusCoordinator: focusCoordinator)),
 				zone: .stillWatching)
-			addOverlayLayer(AnyView(TVErrorLayerView(viewModel: viewModel)), zone: nil)
+			addOverlayLayer(
+				AnyView(TVErrorLayerView(viewModel: viewModel, focusCoordinator: focusCoordinator)),
+				zone: .error)
 		} else {
 			addOverlayLayer(AnyView(EmptyView()), zone: nil)
 		}
@@ -608,7 +610,7 @@ final class NativePlayerViewController: UIViewController {
 		.map { overlays, menu, error -> TVFocusZone in
 			let (state, subtitleSearch, syncPlayQueue, skipIntroOutro) = overlays
 			let (visible, scrubbing, shelf, stillWatching) = state
-			if error != nil { return .none }
+			if error != nil { return .error }
 			// Top-most focusable layer wins — mirror of the hosts' z-order.
 			if stillWatching { return .stillWatching }
 			if syncPlayQueue { return .syncPlay }
@@ -648,7 +650,9 @@ final class NativePlayerViewController: UIViewController {
 		// scrub state: an armed scrub is
 		// abandoned first, visible chrome is hidden next; only a Menu press
 		// from the bare-video state asks to leave playback.
-		if viewModel.showSyncPlayQueue {
+		if viewModel.errorMessage != nil {
+			viewModel.dismissError()
+		} else if viewModel.showSyncPlayQueue {
 			viewModel.closeSyncPlayQueue()
 		} else if viewModel.showSubtitleSearch {
 			viewModel.closeSubtitleSearch()
@@ -684,6 +688,7 @@ final class NativePlayerViewController: UIViewController {
 	}
 
 	@objc private func handlePlayPausePress() {
+		guard viewModel.errorMessage == nil else { return }
 		if viewModel.isScrubbing {
 			// An armed scrub outranks an active segment: a scrub armed inside
 			// an intro must commit its target, not skip the intro.
