@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook } from "@testing-library/react-native";
 import { AxiosError, type AxiosResponse } from "axios";
-import { getDefaultStore } from "jotai";
+import { createStore, getDefaultStore } from "jotai";
 import { clearMmkv } from "@/test-utils/mmkv";
 import { stubReactNative } from "@/test-utils/reactNative";
 import { markExpectedError } from "@/utils/errors";
@@ -83,6 +83,27 @@ const failuresThatSayNothing: Array<[string, Error]> = [
     markExpectedError(new Error("not a settings map")),
   ],
 ];
+
+describe("episode artwork preference", () => {
+  test("uses each episode's image by default", () => {
+    const store = createStore();
+    store.set(pluginSettingsAtom, undefined);
+
+    expect(store.get(effectiveSettingsAtom).useEpisodeImagesForNextUp).toBe(
+      true,
+    );
+  });
+
+  test("honors a saved preference for series artwork", () => {
+    const store = createStore();
+    store.set(pluginSettingsAtom, undefined);
+    store.set(settingsAtom, { useEpisodeImagesForNextUp: false });
+
+    expect(store.get(effectiveSettingsAtom).useEpisodeImagesForNextUp).toBe(
+      false,
+    );
+  });
+});
 
 describe("engine vs chrome resolution on Android TV", () => {
   test("the engine is honored while the native chrome is on", () => {

@@ -99,7 +99,7 @@ export const buildRemoteTrackMenus = (params: {
 
 /**
  * The remote screen's image and its shape. An episode shows the wide image the Continue Watching cards show, which
- * the user's `useEpisodeImagesForNextUp` setting picks: its own, or its series' (the default); anything else shows
+ * the user's `useEpisodeImagesForNextUp` setting picks: its own by default, or its series' when disabled. Other items show
  * its poster, the local player's artwork. The one place the remote screen's image is chosen.
  */
 const remoteMetadata = (item: BaseItemDto, api: Api, settings: Settings) => {

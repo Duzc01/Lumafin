@@ -784,7 +784,7 @@ export const defaultValues: Settings = {
   showUpcomingOnHome: false,
   hiddenHomeHeroSections: [],
   hiddenHomeHeroMediaTypes: [],
-  useEpisodeImagesForNextUp: false,
+  useEpisodeImagesForNextUp: true,
   // TV-specific settings
   nativeVideoPlayerTV: true,
   nativeVideoPlayerAndroidTV: false,
