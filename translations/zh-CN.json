@@ -1899,6 +1899,7 @@
     "marked_private_toast": "「{{name}}」已设为私密，默认不再展示",
     "marked_public_toast": "「{{name}}」已切换为公开状态",
     "temp_public_toast": "「{{name}}」已临时公开，重启应用后自动恢复隐藏",
+    "tv_temp_public_toast": "「{{name}}」已临时公开，离开应用后会自动恢复隐藏。",
     "temp_hidden_toast": "「{{name}}」已恢复隐藏"
   },
   "dlna": {

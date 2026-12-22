@@ -11,20 +11,24 @@ import { SIGN_OUT_SESSION_END_TIMEOUT_MS } from "@/constants/Jellyfin";
 import { PUSH_DEVICE_PATH } from "@/constants/Notifications";
 import { router } from "@/test-utils/expoRouter";
 import { clearMmkv } from "@/test-utils/mmkv";
+import { emitAppState, stubReactNative } from "@/test-utils/reactNative";
 import { clearSecureStore, secureStoreValues } from "@/test-utils/secureStore";
 import { apiAtom, userAtom } from "@/utils/atoms/api";
 import { tvLaunchReadyAtom } from "@/utils/atoms/launch";
+import { temporarilyRevealedServerKeysAtom } from "@/utils/atoms/privateServers";
 import * as endSession from "@/utils/jellyfin/endSession";
 import { sessionEndsSettled } from "@/utils/jellyfin/endSession";
 import * as legacyServerAddress from "@/utils/jellyfin/legacyServerAddress";
 import { writeErrorLog, writeInfoLog } from "@/utils/log";
 import { storage } from "@/utils/mmkv";
+import { buildServerSessionKey } from "@/utils/multiServer";
 import {
   addServerToList,
   credentialKey,
   getAccountCredential,
   getPreviousServers,
   saveAccountCredential,
+  updateAccountPrivacy,
   updateServerCustomHeaders,
   updateServerLocalConfig,
 } from "@/utils/secureCredentials";
@@ -101,6 +105,12 @@ const signedInAtLaunch = () => {
   storage.set("serverUrl", SERVER);
   storage.set("token", TOKEN);
   storage.set("user", JSON.stringify(USER));
+};
+
+const mockSegments = (segments: string[]) => {
+  jest
+    .spyOn(expoRouter, "useSegments")
+    .mockReturnValue(segments as ReturnType<typeof expoRouter.useSegments>);
 };
 
 const renderProvider = async () => {
@@ -200,11 +210,13 @@ const saveAccount = (
   });
 
 beforeEach(() => {
+  stubReactNative();
   clearMmkv();
   clearSecureStore();
   store.set(apiAtom, null);
   store.set(userAtom, null);
   store.set(tvLaunchReadyAtom, false);
+  store.set(temporarilyRevealedServerKeysAtom, []);
   server = new MockAdapter(axios);
   // The launch check of the restored session.
   server.onGet(`${SERVER}/Users/Me`).reply(200, USER);
@@ -1265,13 +1277,129 @@ describe("JellyfinProvider saved account removal", () => {
   });
 });
 
-describe("JellyfinProvider launch", () => {
-  const mockSegments = (segments: string[]) => {
-    jest
-      .spyOn(expoRouter, "useSegments")
-      .mockReturnValue(segments as ReturnType<typeof expoRouter.useSegments>);
+describe("private TV sessions", () => {
+  const privateKey = buildServerSessionKey(OTHER_SERVER, OTHER_USER.Id);
+  const background = async () => {
+    await act(async () => emitAppState("background"));
   };
 
+  beforeEach(async () => {
+    stubReactNative({ OS: "android", isTV: true });
+    await saveAccount({
+      serverUrl: OTHER_SERVER,
+      token: OTHER_TOKEN,
+      userId: OTHER_USER.Id,
+      username: OTHER_USER.Name,
+    });
+    updateAccountPrivacy(OTHER_SERVER, OTHER_USER.Id, true);
+    server.onGet(`${OTHER_SERVER}/Users/Me`).reply(200, OTHER_USER);
+  });
+
+  it("hides temporary libraries on backgrounding with the public account still signed in", async () => {
+    signedInAtLaunch();
+    await renderProvider();
+    await waitFor(() => expect(store.get(userAtom)?.Id).toBe(USER.Id));
+    await act(async () =>
+      store.set(temporarilyRevealedServerKeysAtom, [privateKey]),
+    );
+    await act(async () => emitAppState("inactive"));
+    expect(store.get(temporarilyRevealedServerKeysAtom)).toEqual([privateKey]);
+
+    await background();
+    await act(async () => emitAppState("active"));
+
+    expect(store.get(temporarilyRevealedServerKeysAtom)).toEqual([]);
+    expect(store.get(userAtom)?.Id).toBe(USER.Id);
+    expect(storage.getString("token")).toBe(TOKEN);
+  });
+
+  it("returns to a public account if the active account was temporarily public", async () => {
+    signedInAtLaunch();
+    await saveAccount();
+    const { loginWithSavedCredential } = await renderProvider();
+    await waitFor(() => expect(store.get(userAtom)?.Id).toBe(USER.Id));
+    await act(async () =>
+      store.set(temporarilyRevealedServerKeysAtom, [privateKey]),
+    );
+    await act(() => loginWithSavedCredential(OTHER_SERVER, OTHER_USER.Id));
+    expect(store.get(userAtom)?.Id).toBe(OTHER_USER.Id);
+
+    await background();
+    await act(async () => emitAppState("active"));
+
+    await waitFor(() => expect(store.get(userAtom)?.Id).toBe(USER.Id));
+    expect(store.get(temporarilyRevealedServerKeysAtom)).toEqual([]);
+    expect(store.get(apiAtom)?.basePath).toBe(SERVER);
+    expect(
+      (await getAccountCredential(OTHER_SERVER, OTHER_USER.Id))?.token,
+    ).toBe(OTHER_TOKEN);
+  });
+
+  it("does not complete an in-flight switch into a temporarily public account after backgrounding", async () => {
+    signedInAtLaunch();
+    const { loginWithSavedCredential } = await renderProvider();
+    await waitFor(() => expect(store.get(userAtom)?.Id).toBe(USER.Id));
+    await act(async () =>
+      store.set(temporarilyRevealedServerKeysAtom, [privateKey]),
+    );
+    const reply = held<[number, typeof OTHER_USER]>([200, OTHER_USER]);
+    server.onGet(`${OTHER_SERVER}/Users/Me`).reply(() => reply.answered);
+    let switchAccount: Promise<void> | undefined;
+    await act(async () => {
+      switchAccount = loginWithSavedCredential(OTHER_SERVER, OTHER_USER.Id);
+    });
+    await waitFor(() => expect(requests(withSavedToken)).toHaveLength(1));
+
+    await background();
+    await act(async () => {
+      reply.answer();
+      await switchAccount;
+    });
+
+    expect(store.get(temporarilyRevealedServerKeysAtom)).toEqual([]);
+    expect(store.get(userAtom)?.Id).toBe(USER.Id);
+    expect(storage.getString("token")).toBe(TOKEN);
+  });
+
+  it("returns to sign-in if the temporarily public account has no public fallback", async () => {
+    signedInAtLaunch();
+    mockSegments(["(auth)", "(tabs)", "(home)"]);
+    const { loginWithSavedCredential } = await renderProvider();
+    await waitFor(() => expect(store.get(userAtom)?.Id).toBe(USER.Id));
+    await act(async () =>
+      store.set(temporarilyRevealedServerKeysAtom, [privateKey]),
+    );
+    await act(() => loginWithSavedCredential(OTHER_SERVER, OTHER_USER.Id));
+
+    await background();
+
+    await waitFor(() =>
+      expect(router.replace).toHaveBeenCalledWith("/login", undefined),
+    );
+    expect(store.get(userAtom)).toBeNull();
+    expect(storage.getString("token")).toBeUndefined();
+    expect(
+      (await getAccountCredential(OTHER_SERVER, OTHER_USER.Id))?.token,
+    ).toBe(OTHER_TOKEN);
+  });
+
+  it("does not restore a private account on cold launch when there is no public account", async () => {
+    storage.set("serverUrl", OTHER_SERVER);
+    storage.set("token", OTHER_TOKEN);
+    storage.set("user", JSON.stringify(OTHER_USER));
+    await renderProvider();
+
+    await waitFor(() => expect(storage.getString("token")).toBeUndefined());
+    expect(store.get(userAtom)).toBeNull();
+    expect(store.get(apiAtom)).toBeNull();
+    expect(requests(withSavedToken)).toEqual([]);
+    expect(
+      (await getAccountCredential(OTHER_SERVER, OTHER_USER.Id))?.token,
+    ).toBe(OTHER_TOKEN);
+  });
+});
+
+describe("JellyfinProvider launch", () => {
   const launchChecked = async () => {
     await waitFor(() =>
       expect(

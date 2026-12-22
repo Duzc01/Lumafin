@@ -18,7 +18,7 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 import { toast } from "sonner-native";
 import {
   PUSH_DEVICE_PATH,
@@ -32,6 +32,8 @@ import {
 import { SeerrApi, useSeerr } from "@/hooks/useSeerr";
 import { apiAtom, userAtom } from "@/utils/atoms/api";
 import { releaseLaunchScreen } from "@/utils/atoms/launch";
+import { temporarilyRevealedServerKeysAtom } from "@/utils/atoms/privateServers";
+import { selectedTVServerAtom } from "@/utils/atoms/selectedTVServer";
 import { settingsAtom, useSettings } from "@/utils/atoms/settings";
 import {
   getIntegrationHeaders,
@@ -58,7 +60,12 @@ import {
   writeToLog,
 } from "@/utils/log";
 import { storage } from "@/utils/mmkv";
-import { isAccountPrivate, normalizeServerUrl } from "@/utils/multiServer";
+import {
+  buildServerSessionKey,
+  isAccountPrivate,
+  isSavedSessionPrivate,
+  normalizeServerUrl,
+} from "@/utils/multiServer";
 import { onAppForeground } from "@/utils/onAppForeground";
 import { inRegistrationOrder } from "@/utils/pushRegistration";
 import {
@@ -74,6 +81,7 @@ import {
   makeServerHeadersReadableWhileLocked,
   migrateToMultiAccount,
   removeServerFromList,
+  type SavedServer,
   type ServerCredential,
   saveAccountCredential,
   updateAccountToken,
@@ -91,6 +99,40 @@ import { APP_VERSION } from "@/utils/version";
 
 interface Server {
   address: string;
+}
+
+async function findPublicSavedSession(savedServers: readonly SavedServer[]) {
+  for (const server of savedServers) {
+    for (const account of server.accounts ?? []) {
+      if (
+        account.securityType !== "none" ||
+        isAccountPrivate(server, account)
+      ) {
+        continue;
+      }
+      const credential = await getAccountCredential(
+        server.address,
+        account.userId,
+      ).catch(() => null);
+      if (!credential?.token) continue;
+      return {
+        serverUrl: server.address,
+        token: credential.token,
+        user: { Id: credential.userId, Name: credential.username },
+      };
+    }
+  }
+  return null;
+}
+
+function persistRestoredSession(session: {
+  serverUrl: string;
+  token: string;
+  user: UserDto;
+}) {
+  storage.set("serverUrl", session.serverUrl);
+  storage.set("token", session.token);
+  storage.set("user", JSON.stringify(session.user));
 }
 
 // Compact wire-level description of a failed request for the in-app log —
@@ -300,38 +342,125 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
   // plugin settings / Seerr state too, or the next login on the same
   // device inherits the previous user's data).
   // Saved credentials are kept so the user can quick-login again.
-  const clearSessionState = useCallback(async () => {
-    // Read before the wipe below: the Seerr password is filed under the
-    // Jellyfin server URL + user id, and both are about to be cleared.
-    const jellyfinUrl = storage.getString("serverUrl");
-    const jellyfinUserId = store.get(userAtom)?.Id;
+  const clearSessionState = useCallback(
+    async ({
+      keepSavedSeerrPassword = false,
+    }: {
+      keepSavedSeerrPassword?: boolean;
+    } = {}) => {
+      // Read before the wipe below: the Seerr password is filed under the
+      // Jellyfin server URL + user id, and both are about to be cleared.
+      const jellyfinUrl = storage.getString("serverUrl");
+      const jellyfinUserId = store.get(userAtom)?.Id;
 
-    // All synchronous teardown first: if the async Seerr cleanup below
-    // fails or resolves late (user may already be re-authenticating), the
-    // session/cache state is already gone.
-    storage.remove("token");
-    storage.remove("user");
-    storage.remove("REACT_QUERY_OFFLINE_CACHE");
-    clearTVDiscoverySafely();
-    setUser(null);
-    setApi(null);
-    setPluginSettings(undefined);
-    queryClient.clear();
+      // All synchronous teardown first: if the async Seerr cleanup below
+      // fails or resolves late (user may already be re-authenticating), the
+      // session/cache state is already gone.
+      storage.remove("token");
+      storage.remove("user");
+      storage.remove("REACT_QUERY_OFFLINE_CACHE");
+      clearTVDiscoverySafely();
+      setUser(null);
+      setApi(null);
+      setPluginSettings(undefined);
+      queryClient.clear();
 
-    if (jellyfinUrl && jellyfinUserId) {
-      await deleteSeerrPassword(jellyfinUrl, jellyfinUserId).catch((e) =>
-        writeErrorLog(`Failed to clear Seerr password: ${e}`),
-      );
-    }
+      if (!keepSavedSeerrPassword && jellyfinUrl && jellyfinUserId) {
+        await deleteSeerrPassword(jellyfinUrl, jellyfinUserId).catch((e) =>
+          writeErrorLog(`Failed to clear Seerr password: ${e}`),
+        );
+      }
 
-    try {
-      await clearAllSeerrData();
-    } catch (e) {
-      writeErrorLog(
-        `Failed to clear Seerr data: ${e instanceof Error ? e.message : e}`,
-      );
-    }
-  }, [setUser, setApi, setPluginSettings, clearAllSeerrData, queryClient]);
+      try {
+        await clearAllSeerrData();
+      } catch (e) {
+        writeErrorLog(
+          `Failed to clear Seerr data: ${e instanceof Error ? e.message : e}`,
+        );
+      }
+    },
+    [setUser, setApi, setPluginSettings, clearAllSeerrData, queryClient],
+  );
+
+  const lockPrivateSession = useCallback(
+    (serverUrl: string) => {
+      const token = getTokenFromStorage();
+      if (token) leftTokensRef.current.add(token);
+      if (
+        Platform.isTV &&
+        normalizeServerUrl(store.get(selectedTVServerAtom)?.address) ===
+          normalizeServerUrl(serverUrl)
+      ) {
+        store.set(selectedTVServerAtom, null);
+      }
+      storage.remove("serverUrl");
+      // Keep saved credentials. Hiding the account only clears the active session.
+      return clearSessionState({ keepSavedSeerrPassword: true });
+    },
+    [clearSessionState],
+  );
+
+  const [restoringPublicSession, setRestoringPublicSession] = useState(false);
+  useEffect(() => {
+    if (!Platform.isTV || !jellyfin) return;
+    const subscription = AppState.addEventListener("change", (state) => {
+      // Back/Home can leave the TV app in memory. Ignore inactive, which can
+      // also be a temporary interruption without leaving the app.
+      if (state !== "background") return;
+      const revealed = store.get(temporarilyRevealedServerKeysAtom);
+      if (revealed.length === 0) return;
+      store.set(temporarilyRevealedServerKeysAtom, []);
+
+      // A switch started while the accounts were visible must not finish
+      // opening one of them after the app has left the foreground.
+      const change = ++accountChangesRef.current;
+      accountChangeInRef.current = change;
+      const serverUrl = getServerUrlFromStorage();
+      const userId = store.get(userAtom)?.Id;
+      if (
+        !serverUrl ||
+        !userId ||
+        !revealed.includes(buildServerSessionKey(serverUrl, userId))
+      ) {
+        return;
+      }
+      const savedServers = getPreviousServers();
+      if (!isSavedSessionPrivate(savedServers, serverUrl, userId)) return;
+
+      // Home on TV reads the active credentials directly. Clear them before
+      // waiting for the keychain so they cannot render again on resume.
+      setRestoringPublicSession(true);
+      void lockPrivateSession(serverUrl)
+        .then(() => findPublicSavedSession(savedServers))
+        .then((session) => {
+          if (
+            !session ||
+            accountChangesRef.current !== change ||
+            getServerUrlFromStorage()
+          ) {
+            return;
+          }
+          const restoredApi = createApiWithCustomHeaders(
+            jellyfin,
+            session.serverUrl,
+            session.token,
+          );
+          persistRestoredSession(session);
+          setApi(restoredApi);
+          setUser(session.user);
+          void refreshStreamyfinPluginSettings();
+        })
+        .catch(() => writeErrorLog("Failed to restore a public TV session"))
+        .finally(() => setRestoringPublicSession(false));
+    });
+    return () => subscription.remove();
+  }, [
+    jellyfin,
+    lockPrivateSession,
+    refreshStreamyfinPluginSettings,
+    setApi,
+    setUser,
+  ]);
 
   const handleSessionExpired = useCallback(() => {
     if (sessionExpiredRef.current) return; // run once per session
@@ -1153,44 +1282,21 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
         let serverUrl = getServerUrlFromStorage();
         let storedUser = getUserFromStorage();
 
-        // Temporary public reveals are in-memory only and reset on cold boot.
-        // If the previous run ended on a private server, fall back to the first
-        // available public unlocked saved account before restoring the session.
-        if (serverUrl && token) {
-          const savedServers = getPreviousServers();
-          const normalizedActive = normalizeServerUrl(serverUrl);
-          const activeServer = savedServers.find(
-            (entry) => normalizeServerUrl(entry.address) === normalizedActive,
-          );
-          const activeUserId = storedUser?.Id;
-          const activeAccount = activeUserId
-            ? activeServer?.accounts?.find((acc) => acc.userId === activeUserId)
-            : undefined;
-          if (isAccountPrivate(activeServer, activeAccount)) {
-            for (const candidate of savedServers) {
-              const publicAccount = (candidate.accounts ?? []).find(
-                (acc) =>
-                  acc.securityType === "none" &&
-                  !isAccountPrivate(candidate, acc),
-              );
-              if (!publicAccount) continue;
-              const fallbackCred = await getAccountCredential(
-                candidate.address,
-                publicAccount.userId,
-              ).catch(() => null);
-              if (!fallbackCred?.token) continue;
-              serverUrl = candidate.address;
-              token = fallbackCred.token;
-              storedUser = {
-                Id: fallbackCred.userId,
-                Name: fallbackCred.username,
-              };
-              storage.set("serverUrl", serverUrl);
-              storage.set("token", token);
-              storage.set("user", JSON.stringify(storedUser));
-              break;
-            }
-          }
+        // A saved private account never becomes the active session on its
+        // own at launch, even when there is no public account to restore.
+        const savedServers = getPreviousServers();
+        if (
+          serverUrl &&
+          token &&
+          isSavedSessionPrivate(savedServers, serverUrl, storedUser?.Id)
+        ) {
+          await lockPrivateSession(serverUrl);
+          const session = await findPublicSavedSession(savedServers);
+          if (!session) return;
+          persistRestoredSession(session);
+          serverUrl = session.serverUrl;
+          token = session.token;
+          storedUser = session.user;
         }
 
         if (serverUrl && token) {
@@ -1348,7 +1454,7 @@ export const JellyfinProvider: React.FC<{ children: ReactNode }> = ({
     switchServerUrl,
   };
 
-  useProtectedRoute(user, loaded);
+  useProtectedRoute(user, loaded && !restoringPublicSession);
 
   return (
     <JellyfinContext.Provider value={contextValue}>

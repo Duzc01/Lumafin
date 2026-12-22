@@ -333,7 +333,7 @@ export const TVServersManager: React.FC = () => {
         await fallbackAwayFromHiddenEntry(entry.key, nextRevealedKeys);
       } else {
         toast.success(
-          t("servers.temp_public_toast", { name: entry.displayName }),
+          t("servers.tv_temp_public_toast", { name: entry.displayName }),
         );
       }
     },

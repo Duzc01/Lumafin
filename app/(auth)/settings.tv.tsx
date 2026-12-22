@@ -323,7 +323,7 @@ export default function SettingsTV() {
           toast.success(
             isTempRevealed
               ? t("servers.temp_hidden_toast", { name: account.username })
-              : t("servers.temp_public_toast", { name: account.username }),
+              : t("servers.tv_temp_public_toast", { name: account.username }),
           );
         },
       });

@@ -99,6 +99,21 @@ export const isAccountPrivate = (
   return Boolean(server?.isPrivate);
 };
 
+export const isSavedSessionPrivate = (
+  servers: readonly SavedServer[],
+  serverUrl: string,
+  userId: string | null | undefined,
+): boolean => {
+  const normalizedUrl = normalizeServerUrl(serverUrl);
+  const server = servers.find(
+    (entry) => normalizeServerUrl(entry.address) === normalizedUrl,
+  );
+  const account = userId
+    ? server?.accounts?.find((entry) => entry.userId === userId)
+    : undefined;
+  return isAccountPrivate(server, account);
+};
+
 /**
  * Returns whether a saved `(server, account)` entry is currently hidden from
  * normal UI: it must be marked private AND not temporarily revealed in memory.

@@ -1891,6 +1891,7 @@
     "marked_private_toast": "{{name}} marked as private",
     "marked_public_toast": "{{name}} is now public",
     "temp_public_toast": "{{name}} temporarily revealed until app restart",
+    "tv_temp_public_toast": "{{name}} is temporarily visible and will be hidden when you leave the app.",
     "temp_hidden_toast": "{{name}} hidden again"
   },
   "dlna": {
