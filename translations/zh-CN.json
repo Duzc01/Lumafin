@@ -117,6 +117,7 @@
     "recently_added_in": "最近添加于 {{libraryName}}",
     "suggested_movies": "推荐电影",
     "suggested_episodes": "推荐剧集",
+    "press_back_again_to_exit": "再按一次退出应用",
     "hero": {
       "filter": "筛选",
       "groups": "分组",

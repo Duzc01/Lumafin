@@ -4,7 +4,7 @@ import { stubReactNative } from "@/test-utils/reactNative";
 // the pure route helpers are under test here.
 stubReactNative({ isTV: true });
 
-import { isAtTabRoot, isTabRoute } from "./useTVBackHandler";
+import { isAtTabRoot, isHomeTabRoot, isTabRoute } from "./useTVBackHandler";
 
 describe("isAtTabRoot", () => {
   test("true at the root of a tab", () => {
@@ -40,5 +40,17 @@ describe("isTabRoute", () => {
     expect(isTabRoute("(favorites)")).toBe(false);
     expect(isTabRoute("(settings)")).toBe(false);
     expect(isTabRoute("index")).toBe(false);
+  });
+});
+
+describe("isHomeTabRoot", () => {
+  test("true only on the home tab root", () => {
+    expect(isHomeTabRoot(["(auth)", "(tabs)", "(home)"])).toBe(true);
+    expect(isHomeTabRoot(["(auth)", "(tabs)", "(libraries)"])).toBe(false);
+    expect(isHomeTabRoot(["(auth)", "(tabs)", "(home)", "items", "123"])).toBe(
+      false,
+    );
+    expect(isHomeTabRoot(["(auth)", "items", "page"])).toBe(false);
+    expect(isHomeTabRoot(["(auth)", "(tabs)"])).toBe(false);
   });
 });

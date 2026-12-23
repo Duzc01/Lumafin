@@ -1,7 +1,9 @@
 import { act, render, screen } from "@testing-library/react-native";
 import { createContext, type ReactNode, useState } from "react";
-import { Text } from "react-native";
+import { BackHandler, Text } from "react-native";
+import { toast } from "sonner-native";
 import TabLayout from "@/app/(auth)/(tabs)/_layout";
+import { HOME_EXIT_TOAST_ID } from "@/hooks/useHomeExitBackHandler";
 import {
   disableTVMenuKeyInterception,
   enableTVMenuKeyInterception,
@@ -242,5 +244,65 @@ describe("TabLayout", () => {
 
     expect(screen.getByText("redirect:/(auth)/(tabs)/(home)")).toBeTruthy();
     expect(screen.queryByText("tv-nav-bar")).toBeNull();
+  });
+
+  test("on Android mobile and Android TV requires double back press on Home to exit", async () => {
+    type BackPressHandler = Parameters<typeof BackHandler.addEventListener>[1];
+    const handlers: BackPressHandler[] = [];
+    const pressBack = () =>
+      handlers.at(-1)?.({} as Parameters<BackPressHandler>[0]);
+    const addSpy = jest
+      .spyOn(BackHandler, "addEventListener")
+      .mockImplementation((_event, handler) => {
+        handlers.push(handler);
+        return {
+          remove: () => {
+            const index = handlers.indexOf(handler);
+            if (index !== -1) handlers.splice(index, 1);
+          },
+        };
+      });
+    const exitSpy = jest
+      .spyOn(BackHandler, "exitApp")
+      .mockImplementation(() => {});
+
+    try {
+      for (const isTV of [false, true]) {
+        handlers.length = 0;
+        exitSpy.mockClear();
+        jest.mocked(toast.info).mockClear();
+        stubReactNative({ OS: "android", isTV });
+
+        await renderLayout(["(auth)", "(tabs)", "(home)"]);
+        expect(handlers).toHaveLength(1);
+
+        // First press prompts instead of exiting.
+        expect(pressBack()).toBe(true);
+        expect(toast.info).toHaveBeenCalledWith(
+          "home.press_back_again_to_exit",
+          expect.objectContaining({
+            id: HOME_EXIT_TOAST_ID,
+            closeButton: false,
+            ...(isTV ? { position: "bottom-center" } : {}),
+          }),
+        );
+        expect(exitSpy).not.toHaveBeenCalled();
+
+        // Leaving Home unregisters the exit guard.
+        await navigate(["(auth)", "(tabs)", "(libraries)"]);
+        expect(handlers).toHaveLength(0);
+
+        // Returning to Home requires a fresh pair of back presses.
+        await navigate(["(auth)", "(tabs)", "(home)"]);
+        expect(handlers).toHaveLength(1);
+        expect(pressBack()).toBe(true);
+        expect(exitSpy).not.toHaveBeenCalled();
+        expect(pressBack()).toBe(true);
+        expect(exitSpy).toHaveBeenCalledTimes(1);
+      }
+    } finally {
+      addSpy.mockRestore();
+      exitSpy.mockRestore();
+    }
   });
 });

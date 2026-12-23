@@ -22,6 +22,12 @@ export const SHEET_PADDING_TOP = 8;
 // so the check mark is seen.
 export const FILTER_SINGLE_CHOICE_CLOSE_DELAY_MS = 250;
 
+/**
+ * Window for the second hardware back press on the Home tab root to exit the
+ * app on Android (phone/tablet and Android TV).
+ */
+export const HOME_EXIT_CONFIRM_WINDOW_MS = 3000;
+
 /** A poster's width over its height, as TMDB's artwork is cut. */
 export const POSTER_ASPECT_RATIO = 10 / 15;
 

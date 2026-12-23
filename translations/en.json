@@ -116,6 +116,7 @@
     "recently_added_in": "Recently added in {{libraryName}}",
     "suggested_movies": "Suggested movies",
     "suggested_episodes": "Suggested episodes",
+    "press_back_again_to_exit": "Press back again to exit",
     "hero": {
       "filter": "Filter",
       "groups": "Groups",

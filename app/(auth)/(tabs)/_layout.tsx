@@ -18,9 +18,11 @@ import type { TVNavBarTab } from "@/components/tv/TVNavBar";
 import { TVNavBar } from "@/components/tv/TVNavBar";
 import { Colors } from "@/constants/Colors";
 import useRouter from "@/hooks/useAppRouter";
+import { useHomeExitBackHandler } from "@/hooks/useHomeExitBackHandler";
 import { NativeTabContentContext } from "@/hooks/useSafeAreaInsets";
 import {
   isAtTabRoot,
+  isHomeTabRoot,
   isTabRoute,
   useTVHomeBackHandler,
   useTVTabRootBackHandler,
@@ -124,11 +126,14 @@ function TVTabLayout() {
   );
 }
 
-// Keeps the Menu key's interception in step with the route. It reads the
-// segments, which change on every navigation, so it is a component of its own
-// and the layout above it does not re-render with them.
-function TVHomeBackHandler() {
+// Keeps tvOS Menu key interception and Android Home double-back exit in step
+// with the route. It reads the segments, which change on every navigation, so
+// it is a component of its own and the layout above it does not re-render with
+// them.
+function HomeBackHandler() {
+  const segments = useSegments();
   useTVHomeBackHandler();
+  useHomeExitBackHandler(isHomeTabRoot(segments));
   return null;
 }
 
@@ -272,7 +277,7 @@ export default function TabLayout() {
   const isAndroidTV = Platform.isTV && Platform.OS === "android";
   return (
     <TabsIndexGate>
-      <TVHomeBackHandler />
+      <HomeBackHandler />
       {isAndroidTV ? (
         <TVTabLayout />
       ) : Platform.isTV ? (

@@ -43,6 +43,13 @@ function getCurrentTab(segments: string[]): TabRoute | undefined {
 }
 
 /**
+ * Check if we're at the root of the Home tab.
+ */
+export function isHomeTabRoot(segments: string[]): boolean {
+  return isAtTabRoot(segments) && getCurrentTab(segments) === "(home)";
+}
+
+/**
  * Keeps tvOS menu key interception disabled on the home tab root so the system
  * can apply its native app-exit behavior. Other routes can opt into
  * interception when they need JS-owned back handling.
@@ -50,9 +57,7 @@ function getCurrentTab(segments: string[]): TabRoute | undefined {
 export function useTVHomeBackHandler() {
   const segments = useSegments();
 
-  const currentTab = getCurrentTab(segments);
-  const atTabRoot = isAtTabRoot(segments);
-  const isOnHomeRoot = atTabRoot && currentTab === "(home)";
+  const isOnHomeRoot = isHomeTabRoot(segments);
 
   useEffect(() => {
     if (!Platform.isTV) return;
