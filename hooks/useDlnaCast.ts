@@ -28,6 +28,14 @@ import {
   resolveDlnaMimeType,
   resolveDlnaStreamUrl,
 } from "@/utils/dlna/dlnaMedia";
+import {
+  createDlnaResumeTracker,
+  DLNA_RESUME_MIN_SECONDS,
+  DLNA_RESUME_POLL_INTERVAL_MS,
+  DLNA_RESUME_VERIFY_WINDOW_MS,
+  type DlnaResumeTracker,
+  evaluateDlnaResumeStep,
+} from "@/utils/dlna/dlnaResume";
 import { writeErrorLog } from "@/utils/log";
 import { ticksToSeconds } from "@/utils/time";
 
@@ -118,9 +126,23 @@ export function useDlnaCast({
   const [showingList, setShowingList] = useState(true);
 
   const spinnerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const resumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingResumeRef = useRef<DlnaResumeTracker | null>(null);
+  const activeDeviceRef = useRef<DlnaDevice | null>(activeDevice);
+  activeDeviceRef.current = activeDevice;
+  const statusRef = useRef<DlnaPlaybackStatus | null>(status);
+  statusRef.current = status;
   const mountedRef = useRef(true);
   const getStreamContextRef = useRef(getStreamContext);
   getStreamContextRef.current = getStreamContext;
+
+  const clearPendingResume = useCallback(() => {
+    pendingResumeRef.current = null;
+    if (resumeTimerRef.current) {
+      clearTimeout(resumeTimerRef.current);
+      resumeTimerRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -130,9 +152,10 @@ export function useDlnaCast({
         clearTimeout(spinnerTimerRef.current);
         spinnerTimerRef.current = null;
       }
+      clearPendingResume();
       void stopDlnaDiscovery().catch(() => {});
     };
-  }, []);
+  }, [clearPendingResume]);
 
   useEffect(() => {
     const subscription = onDlnaDevicesChanged((nextDevices) => {
@@ -207,16 +230,64 @@ export function useDlnaCast({
     beginDiscovery();
   }, [beginDiscovery]);
 
-  const pollStatus = useCallback(async (deviceId: string) => {
-    try {
-      const next = await getDlnaPlaybackStatus(deviceId);
-      if (mountedRef.current) {
+  const pollStatus = useCallback(
+    async (deviceId: string) => {
+      const scheduleNextResumeCheck = () => {
+        if (!mountedRef.current || resumeTimerRef.current) return;
+        resumeTimerRef.current = setTimeout(() => {
+          resumeTimerRef.current = null;
+          const pending = pendingResumeRef.current;
+          if (
+            !mountedRef.current ||
+            !pending ||
+            pending.deviceId !== deviceId
+          ) {
+            return;
+          }
+          void pollStatus(deviceId);
+        }, DLNA_RESUME_POLL_INTERVAL_MS);
+      };
+
+      try {
+        const next = await getDlnaPlaybackStatus(deviceId);
+        if (!mountedRef.current) return;
+        statusRef.current = next;
         setStatus(next);
+
+        const pending = pendingResumeRef.current;
+        if (!pending || pending.deviceId !== deviceId) return;
+        if (next.transportState === "PLAYING") {
+          pending.sawPlaying = true;
+        }
+        const now = Date.now();
+        const decision = evaluateDlnaResumeStep(pending, next, now);
+        if (decision === "done") {
+          clearPendingResume();
+          return;
+        }
+        if (decision === "seek") {
+          pending.seekAttempts += 1;
+          pending.lastSeekAt = now;
+          if (next.positionSec <= 0) {
+            pending.seekedWhileZero = true;
+          }
+          void seekDlna(deviceId, pending.targetSec).catch(() => {});
+        }
+        scheduleNextResumeCheck();
+      } catch {
+        // Keep last known status across transient poll errors, and keep
+        // verifying resume within the window so one hiccup does not give up.
+        const pending = pendingResumeRef.current;
+        if (!pending || pending.deviceId !== deviceId) return;
+        if (Date.now() - pending.startedAt >= DLNA_RESUME_VERIFY_WINDOW_MS) {
+          clearPendingResume();
+          return;
+        }
+        scheduleNextResumeCheck();
       }
-    } catch {
-      // Keep last known status across transient poll errors.
-    }
-  }, []);
+    },
+    [clearPendingResume],
+  );
 
   useEffect(() => {
     if (!sheetOpen || !activeDevice || showingList) return;
@@ -257,11 +328,21 @@ export function useDlnaCast({
         throw new Error(message);
       }
       setError(null);
+      clearPendingResume();
       setCastingDeviceId(device.id);
-      const startPositionSec =
-        effectiveItem?.Type === "TvChannel"
-          ? 0
-          : ticksToSeconds(getSessionPositionTicks());
+      const isLiveTv = effectiveItem?.Type === "TvChannel";
+      const livePosSec = isLiveTv
+        ? 0
+        : ticksToSeconds(getSessionPositionTicks());
+      // When switching DLNA devices after the local player already closed,
+      // carry the active remote position instead of restarting at 0:00.
+      const fallbackRemoteSec =
+        !isLiveTv &&
+        activeDeviceRef.current &&
+        (statusRef.current?.positionSec ?? 0) > 0
+          ? Math.floor(statusRef.current?.positionSec ?? 0)
+          : 0;
+      const startPositionSec = livePosSec > 0 ? livePosSec : fallbackRemoteSec;
       try {
         await loadDlnaMedia({
           deviceId: device.id,
@@ -276,15 +357,25 @@ export function useDlnaCast({
         if (!mountedRef.current) return;
         setPlaying(false);
         pause();
+        activeDeviceRef.current = device;
         setActiveDevice(device);
         setShowingList(false);
-        setStatus({
+        const initialStatus: DlnaPlaybackStatus = {
           transportState: "PLAYING",
           positionSec: startPositionSec,
           durationSec: effectiveDurationSec,
           volume: null,
           muted: null,
-        });
+        };
+        statusRef.current = initialStatus;
+        setStatus(initialStatus);
+        if (startPositionSec > DLNA_RESUME_MIN_SECONDS) {
+          pendingResumeRef.current = createDlnaResumeTracker(
+            device.id,
+            startPositionSec,
+            Date.now(),
+          );
+        }
         stopDiscovery();
         void pollStatus(device.id);
       } catch (cause) {
@@ -324,6 +415,7 @@ export function useDlnaCast({
       pause,
       pollStatus,
       stopDiscovery,
+      clearPendingResume,
     ],
   );
 
@@ -347,6 +439,7 @@ export function useDlnaCast({
   const seekTo = useCallback(
     async (positionSec: number) => {
       if (!activeDevice) return;
+      clearPendingResume();
       setError(null);
       const maxSec = status?.durationSec || durationSec;
       const clamped =
@@ -362,7 +455,13 @@ export function useDlnaCast({
         }
       }
     },
-    [activeDevice, status?.durationSec, durationSec, pollStatus],
+    [
+      activeDevice,
+      status?.durationSec,
+      durationSec,
+      pollStatus,
+      clearPendingResume,
+    ],
   );
 
   const seekBy = useCallback(
@@ -410,14 +509,17 @@ export function useDlnaCast({
   }, [activeDevice, status?.muted]);
 
   const stopAndDisconnect = useCallback(async () => {
+    clearPendingResume();
     const device = activeDevice;
+    activeDeviceRef.current = null;
+    statusRef.current = null;
     setActiveDevice(null);
     setStatus(null);
     setShowingList(true);
     if (device) {
       await stopDlna(device.id).catch(() => {});
     }
-  }, [activeDevice]);
+  }, [activeDevice, clearPendingResume]);
 
   return {
     canDlna,

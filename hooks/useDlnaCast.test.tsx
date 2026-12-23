@@ -308,3 +308,186 @@ test("allows discovery before streamUrl is ready and reads live stream context w
 
   await unmount();
 });
+
+test("re-seeks in the background when a slow DLNA renderer starts playing from 0:00", async () => {
+  jest.useFakeTimers();
+  try {
+    const statuses: DlnaPlaybackStatus[] = [
+      {
+        transportState: "TRANSITIONING",
+        positionSec: 0,
+        durationSec: 0,
+        volume: 50,
+        muted: false,
+      },
+      {
+        transportState: "PLAYING",
+        positionSec: 1,
+        durationSec: 3600,
+        volume: 50,
+        muted: false,
+      },
+      {
+        transportState: "PLAYING",
+        positionSec: 2,
+        durationSec: 3600,
+        volume: 50,
+        muted: false,
+      },
+      {
+        transportState: "PLAYING",
+        positionSec: 931,
+        durationSec: 3600,
+        volume: 50,
+        muted: false,
+      },
+    ];
+    let pollIdx = 0;
+    mockGetStatus.mockImplementation(
+      async () => statuses[Math.min(pollIdx++, statuses.length - 1)],
+    );
+
+    const { result, unmount } = await renderHook(() =>
+      useDlnaCast({
+        api: mockApi,
+        item: mockItem,
+        streamUrl: "http://192.168.1.10:8096/Videos/movie-1/stream.mkv",
+        mediaSource: mockMediaSource,
+        offline: false,
+        getSessionPositionTicks: () => 930 * 10_000_000,
+        pause: jest.fn(),
+        setPlaying: jest.fn(),
+      }),
+    );
+
+    // Cast while sheet stays closed (e.g. from native OutputPicker).
+    await act(async () => {
+      await result.current.castToDevice(mockTv);
+    });
+    expect(mockSeek).not.toHaveBeenCalled();
+
+    // 1s later: renderer enters PLAYING at 0:01 -> triggers resume seek to 930s.
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(1000);
+    });
+    expect(mockSeek).toHaveBeenCalledTimes(1);
+    expect(mockSeek).toHaveBeenCalledWith(mockTv.id, 930);
+
+    // 1s later: still in seek cooldown -> waits without double-seeking.
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(1000);
+    });
+    expect(mockSeek).toHaveBeenCalledTimes(1);
+
+    // 1s later: renderer reports 931s -> confirmed landed, stops polling.
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(1000);
+    });
+    const callsAfterLanded = mockGetStatus.mock.calls.length;
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(5000);
+    });
+    expect(mockGetStatus.mock.calls.length).toBe(callsAfterLanded);
+    expect(mockSeek).toHaveBeenCalledTimes(1);
+
+    await unmount();
+  } finally {
+    jest.clearAllTimers();
+    jest.useRealTimers();
+  }
+});
+
+test("cancels pending resume verification when the user seeks manually", async () => {
+  jest.useFakeTimers();
+  try {
+    mockGetStatus.mockResolvedValue({
+      transportState: "TRANSITIONING",
+      positionSec: 0,
+      durationSec: 0,
+      volume: 50,
+      muted: false,
+    });
+
+    const { result, unmount } = await renderHook(() =>
+      useDlnaCast({
+        api: mockApi,
+        item: mockItem,
+        streamUrl: "http://192.168.1.10:8096/Videos/movie-1/stream.mkv",
+        mediaSource: mockMediaSource,
+        offline: false,
+        getSessionPositionTicks: () => 600 * 10_000_000,
+        pause: jest.fn(),
+        setPlaying: jest.fn(),
+      }),
+    );
+
+    await act(async () => {
+      await result.current.castToDevice(mockTv);
+    });
+
+    await act(async () => {
+      await result.current.seekTo(30);
+    });
+    expect(mockSeek).toHaveBeenCalledTimes(1);
+    expect(mockSeek).toHaveBeenCalledWith(mockTv.id, 30);
+
+    // Advancing timers must not overwrite the user's manual seek back to 600s.
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(6000);
+    });
+    expect(mockSeek).toHaveBeenCalledTimes(1);
+
+    await unmount();
+  } finally {
+    jest.clearAllTimers();
+    jest.useRealTimers();
+  }
+});
+
+test("carries the active remote DLNA position when switching devices after the local player closed", async () => {
+  let localTicks = 420 * 10_000_000;
+  mockGetStatus.mockResolvedValue({
+    transportState: "PLAYING",
+    positionSec: 455,
+    durationSec: 3600,
+    volume: 50,
+    muted: false,
+  });
+
+  const secondTv: DlnaDevice = {
+    ...mockTv,
+    id: "uuid:bedroom-tv",
+    name: "Bedroom Projector",
+  };
+
+  const { result, unmount } = await renderHook(() =>
+    useDlnaCast({
+      api: mockApi,
+      item: mockItem,
+      streamUrl: "http://192.168.1.10:8096/Videos/movie-1/stream.mkv",
+      mediaSource: mockMediaSource,
+      offline: false,
+      getSessionPositionTicks: () => localTicks,
+      pause: jest.fn(),
+      setPlaying: jest.fn(),
+    }),
+  );
+
+  await act(async () => {
+    await result.current.castToDevice(mockTv);
+  });
+  expect(mockLoadMedia).toHaveBeenLastCalledWith(
+    expect.objectContaining({ deviceId: mockTv.id, startPositionSec: 420 }),
+  );
+
+  // Local player dismissed, so getSessionPositionTicks() now returns 0.
+  localTicks = 0;
+  await act(async () => {
+    await result.current.castToDevice(secondTv);
+  });
+  expect(mockLoadMedia).toHaveBeenLastCalledWith(
+    expect.objectContaining({ deviceId: secondTv.id, startPositionSec: 455 }),
+  );
+
+  await unmount();
+});

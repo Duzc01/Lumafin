@@ -70,6 +70,89 @@ public final class DlnaCastModule: Module {
       .uppercased() ?? "UNKNOWN"
   }
 
+  private func queryPositionInfo(device: DlnaDeviceRecord) -> (positionSec: Double, durationSec: Double) {
+    let positionXml = try? invokeSoapSync(
+      controlUrl: device.avTransportUrl,
+      serviceType: device.avTransportServiceType,
+      action: "GetPositionInfo",
+      bodyXml: "<InstanceID>0</InstanceID>"
+    )
+    let positionSec = positionXml
+      .flatMap { DlnaProtocol.extractXmlTagValue(xml: $0, tagName: "RelTime") }
+      .map { DlnaProtocol.parseTimeToSeconds($0) } ?? 0
+    let durationSec = positionXml
+      .flatMap { DlnaProtocol.extractXmlTagValue(xml: $0, tagName: "TrackDuration") }
+      .map { DlnaProtocol.parseTimeToSeconds($0) } ?? 0
+    return (positionSec, durationSec)
+  }
+
+  private func invokeSeek(device: DlnaDeviceRecord, positionSec: Double) throws {
+    let target = DlnaProtocol.formatDuration(positionSec)
+    do {
+      _ = try invokeSoapSync(
+        controlUrl: device.avTransportUrl,
+        serviceType: device.avTransportServiceType,
+        action: "Seek",
+        bodyXml: "<InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>\(target)</Target>"
+      )
+    } catch let relError as DlnaSoapError {
+      if case .rejected = relError {
+        // Some DLNA renderers only implement ABS_TIME instead of REL_TIME.
+        do {
+          _ = try invokeSoapSync(
+            controlUrl: device.avTransportUrl,
+            serviceType: device.avTransportServiceType,
+            action: "Seek",
+            bodyXml: "<InstanceID>0</InstanceID><Unit>ABS_TIME</Unit><Target>\(target)</Target>"
+          )
+          return
+        } catch {
+          throw relError
+        }
+      }
+      throw relError
+    }
+  }
+
+  private func seekToStartPosition(device: DlnaDeviceRecord, startPositionSec: Double) {
+    let tolerance = min(15.0, max(2.0, startPositionSec * 0.25))
+    let hasLanded: (Double) -> Bool = { pos in
+      pos > 0.0 && pos >= max(0.0, startPositionSec - tolerance)
+    }
+
+    // Wait for the renderer to leave TRANSITIONING / initialize the decoder
+    // before issuing Seek; many TVs/projectors silently drop Seek sent too early.
+    var sawPlaying = false
+    var currentPos = 0.0
+    for _ in 0..<8 {
+      Thread.sleep(forTimeInterval: 0.35)
+      let state = queryTransportState(device: device)
+      let info = queryPositionInfo(device: device)
+      currentPos = info.positionSec
+      if state == "PLAYING" { sawPlaying = true }
+      if hasLanded(info.positionSec) { return }
+      if sawPlaying && (state == "STOPPED" || state == "NO_MEDIA_PRESENT") { return }
+      if state == "PLAYING" || info.positionSec > 0.0 || info.durationSec > 0.0 { break }
+    }
+
+    if hasLanded(currentPos) { return }
+
+    for attempt in 0..<3 {
+      let seekOk = (try? invokeSeek(device: device, positionSec: startPositionSec)) != nil
+      Thread.sleep(forTimeInterval: 0.5)
+      let state = queryTransportState(device: device)
+      let info = queryPositionInfo(device: device)
+      if hasLanded(info.positionSec) { return }
+      if state == "PLAYING" { sawPlaying = true }
+      if sawPlaying && (state == "STOPPED" || state == "NO_MEDIA_PRESENT") { return }
+      // Avoid looping on renderers whose GetPositionInfo always returns 0/NOT_IMPLEMENTED.
+      if seekOk && info.positionSec <= 0.0 && state == "PLAYING" && attempt >= 1 { return }
+      if attempt < 2 {
+        Thread.sleep(forTimeInterval: 0.65)
+      }
+    }
+  }
+
   private func invokeSoapSync(
     controlUrl: String,
     serviceType: String,
@@ -212,23 +295,7 @@ public final class DlnaCastModule: Module {
             }
           }
           if startPositionSec > 2.0 {
-            let target = DlnaProtocol.formatDuration(startPositionSec)
-            let seekBody = "<InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>\(target)</Target>"
-            Thread.sleep(forTimeInterval: 0.5)
-            if (try? self.invokeSoapSync(
-              controlUrl: device.avTransportUrl,
-              serviceType: device.avTransportServiceType,
-              action: "Seek",
-              bodyXml: seekBody
-            )) == nil {
-              Thread.sleep(forTimeInterval: 0.8)
-              _ = try? self.invokeSoapSync(
-                controlUrl: device.avTransportUrl,
-                serviceType: device.avTransportServiceType,
-                action: "Seek",
-                bodyXml: seekBody
-              )
-            }
+            self.seekToStartPosition(device: device, startPositionSec: startPositionSec)
           }
           promise.resolve(nil)
         } catch DlnaSoapError.rejected(let action, let detail) {
@@ -303,13 +370,7 @@ public final class DlnaCastModule: Module {
       self.soapQueue.async {
         do {
           let device = try self.requireDevice(deviceId)
-          let target = DlnaProtocol.formatDuration(positionSec)
-          _ = try self.invokeSoapSync(
-            controlUrl: device.avTransportUrl,
-            serviceType: device.avTransportServiceType,
-            action: "Seek",
-            bodyXml: "<InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>\(target)</Target>"
-          )
+          try self.invokeSeek(device: device, positionSec: positionSec)
           promise.resolve(nil)
         } catch {
           promise.reject("ERR_DLNA_SEEK", error.localizedDescription)

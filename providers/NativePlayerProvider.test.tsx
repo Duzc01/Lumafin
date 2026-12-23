@@ -2958,6 +2958,53 @@ describe("DLNA output sheet discovery and casting", () => {
       }),
     );
   });
+
+  test("preserves the session resume position when native emits 0 before its first position tick", async () => {
+    await mount();
+    await act(async () => {
+      await player.presentFromRequest({
+        itemId: "item-1",
+        offline: false,
+        playbackPositionTicks: 600 * 10_000_000,
+      });
+    });
+    await settle();
+
+    const tv = {
+      id: "uuid:projector",
+      name: "Living Room Projector",
+      manufacturer: "XGIMI",
+      modelName: "RS10",
+      location: "http://192.168.1.51:49152/description.xml",
+      avTransportUrl: "http://192.168.1.51:49152/AVTransport/control",
+      renderingControlUrl: null,
+      host: "192.168.1.51",
+    };
+    await act(async () => {
+      mockDlnaState.devices = [tv];
+      for (const listener of mockDlnaState.listeners) {
+        listener([tv]);
+      }
+    });
+
+    await act(async () => {
+      mockNative.emit("onDlnaAction", {
+        action: "cast",
+        deviceId: "uuid:projector",
+        positionSec: 0,
+        itemId: "item-1",
+        wasPlaying: true,
+      });
+    });
+    await settle();
+
+    expect(mockDlnaState.loadMedia).toHaveBeenCalledWith(
+      expect.objectContaining({
+        deviceId: "uuid:projector",
+        startPositionSec: 600,
+      }),
+    );
+  });
 });
 
 // The config build no longer blocks on sidecar downloads: undelivered

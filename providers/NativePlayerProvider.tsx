@@ -148,6 +148,7 @@ import {
   isLatestPlayChoice,
 } from "@/utils/cast/playTarget";
 import { sendToReceiver } from "@/utils/cast/sendToReceiver";
+import { resolveDlnaHandOffPositionSec } from "@/utils/dlna/dlnaResume";
 import {
   getDownloadedEpisodesForSeason,
   getDownloadedSeasonNumbers,
@@ -4102,10 +4103,13 @@ const NativePlayerProviderInner: React.FC<{
             if (wasPlaying) void nativePlayerPlay();
             return;
           }
-          dlnaPositionOverrideTicksRef.current =
-            typeof positionSec === "number" && Number.isFinite(positionSec)
-              ? msToTicks(positionSec * 1000)
-              : msToTicks(session.positionMs);
+          dlnaPositionOverrideTicksRef.current = msToTicks(
+            resolveDlnaHandOffPositionSec({
+              awaitingLoad: session.awaitingLoad,
+              reportedPositionSec: positionSec,
+              sessionPositionMs: session.positionMs,
+            }) * 1000,
+          );
           const token = playRequestTokenRef.current;
           const choice = currentPlayChoice();
           void controller

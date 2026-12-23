@@ -52,6 +52,89 @@ class DlnaCastModule : Module() {
       ?.uppercase() ?: "UNKNOWN"
   }
 
+  private fun queryPositionInfo(device: DlnaDeviceRecord): Pair<Double, Double> {
+    val positionXml = runCatching {
+      DlnaSoapClient.invoke(
+        device.avTransportUrl,
+        device.avTransportServiceType,
+        "GetPositionInfo",
+        "<InstanceID>0</InstanceID>",
+      )
+    }.getOrNull()
+    val positionSec = positionXml
+      ?.let { DlnaProtocol.extractXmlTagValue(it, "RelTime") }
+      ?.let { DlnaProtocol.parseDlnaTimeToSeconds(it) }
+      ?: 0.0
+    val durationSec = positionXml
+      ?.let { DlnaProtocol.extractXmlTagValue(it, "TrackDuration") }
+      ?.let { DlnaProtocol.parseDlnaTimeToSeconds(it) }
+      ?: 0.0
+    return positionSec to durationSec
+  }
+
+  private fun invokeSeek(device: DlnaDeviceRecord, positionSec: Double) {
+    val target = DlnaProtocol.formatDlnaDuration(positionSec)
+    try {
+      DlnaSoapClient.invoke(
+        device.avTransportUrl,
+        device.avTransportServiceType,
+        "Seek",
+        "<InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>$target</Target>",
+      )
+    } catch (relError: CodedException) {
+      // Some DLNA renderers only implement ABS_TIME instead of REL_TIME.
+      try {
+        DlnaSoapClient.invoke(
+          device.avTransportUrl,
+          device.avTransportServiceType,
+          "Seek",
+          "<InstanceID>0</InstanceID><Unit>ABS_TIME</Unit><Target>$target</Target>",
+        )
+      } catch (_: Exception) {
+        throw relError
+      }
+    }
+  }
+
+  private fun seekToStartPosition(device: DlnaDeviceRecord, startPositionSec: Double) {
+    val tolerance = minOf(15.0, maxOf(2.0, startPositionSec * 0.25))
+    val hasLanded: (Double) -> Boolean = { pos ->
+      pos > 0.0 && pos >= maxOf(0.0, startPositionSec - tolerance)
+    }
+
+    // Wait for the renderer to leave TRANSITIONING / initialize the decoder
+    // before issuing Seek; many TVs/projectors silently drop Seek sent too early.
+    var sawPlaying = false
+    var currentPos = 0.0
+    for (waitAttempt in 0 until 8) {
+      runCatching { Thread.sleep(350) }
+      val state = queryTransportState(device)
+      val (pos, dur) = queryPositionInfo(device)
+      currentPos = pos
+      if (state == "PLAYING") sawPlaying = true
+      if (hasLanded(pos)) return
+      if (sawPlaying && (state == "STOPPED" || state == "NO_MEDIA_PRESENT")) return
+      if (state == "PLAYING" || pos > 0.0 || dur > 0.0) break
+    }
+
+    if (hasLanded(currentPos)) return
+
+    for (attempt in 0 until 3) {
+      val seekOk = runCatching { invokeSeek(device, startPositionSec) }.isSuccess
+      runCatching { Thread.sleep(500) }
+      val state = queryTransportState(device)
+      val (pos, _) = queryPositionInfo(device)
+      if (hasLanded(pos)) return
+      if (state == "PLAYING") sawPlaying = true
+      if (sawPlaying && (state == "STOPPED" || state == "NO_MEDIA_PRESENT")) return
+      // Avoid looping on renderers whose GetPositionInfo always returns 0/NOT_IMPLEMENTED.
+      if (seekOk && pos <= 0.0 && state == "PLAYING" && attempt >= 1) return
+      if (attempt < 2) {
+        runCatching { Thread.sleep(650) }
+      }
+    }
+  }
+
   override fun definition() = ModuleDefinition {
     Name("LumaDlnaCast")
 
@@ -150,17 +233,7 @@ class DlnaCastModule : Module() {
       }
 
       if (startPositionSec > 2.0) {
-        val target = DlnaProtocol.formatDlnaDuration(startPositionSec)
-        val seekBody = "<InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>$target</Target>"
-        runCatching {
-          Thread.sleep(500)
-          DlnaSoapClient.invoke(device.avTransportUrl, device.avTransportServiceType, "Seek", seekBody)
-        }.onFailure {
-          runCatching {
-            Thread.sleep(800)
-            DlnaSoapClient.invoke(device.avTransportUrl, device.avTransportServiceType, "Seek", seekBody)
-          }
-        }
+        seekToStartPosition(device, startPositionSec)
       }
     }
 
@@ -196,13 +269,7 @@ class DlnaCastModule : Module() {
 
     AsyncFunction("seek") { deviceId: String, positionSec: Double ->
       val device = requireDevice(deviceId)
-      val target = DlnaProtocol.formatDlnaDuration(positionSec)
-      DlnaSoapClient.invoke(
-        device.avTransportUrl,
-        device.avTransportServiceType,
-        "Seek",
-        "<InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>$target</Target>",
-      )
+      invokeSeek(device, positionSec)
     }
 
     AsyncFunction("getPlaybackStatus") { deviceId: String ->
